@@ -1,3 +1,9 @@
+---
+title: Call infer on gRPC
+description: Make the same health, metadata and infer calls on the gRPC port over h2c, with the same authentication as REST.
+audience: developer
+---
+
 # Call infer on gRPC
 
 gRPC listens on port 8001. With TLS off, the listener is h2c. The service is `inference.GRPCInferenceService`. The server does not publish a reflection service. Point the client at [`api/openinference/v2/open_inference_grpc.proto`](../../api/openinference/v2/open_inference_grpc.proto) in this repository.

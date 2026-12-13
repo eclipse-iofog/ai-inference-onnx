@@ -1,0 +1,49 @@
+# Component docs manifest (contract v1). Only the pages listed here are published on the
+# docs site. Order here is the sidebar order.
+# Contract: .claude/skills/datasance-docs/references/contract.md
+# URLs: reference pages at /reference/ai-inference-onnx/<file name>/ (locked by the website
+# URL map), user guide pages at /reference/ai-inference-onnx/user-guide/<file name>/.
+# Not listed on purpose: docs/README.md and docs/reference/README.md (GitHub folder indexes;
+# the repo README.md is the index page on the site).
+contract: 1
+component: ai-inference-onnx
+title: ONNX inference server
+index: ../README.md
+sections:
+  - title: User guide
+    route: ai-inference-onnx/user-guide
+    index: user-guide/README.md
+    pages:
+      - user-guide/concepts.md
+      - user-guide/docker-run.md
+      - user-guide/choose-onnx-file.md
+      - user-guide/config-pbtxt.md
+      - user-guide/schedule.md
+      - user-guide/infer-rest.md
+      - user-guide/binary-tensor.md
+      - user-guide/knowledge.md
+      - user-guide/reload.md
+      - user-guide/infer-grpc.md
+      - user-guide/auth-tls.md
+      - user-guide/devices.md
+      - user-guide/edgelet-bind.md
+      - user-guide/infer-nats.md
+      - user-guide/dashboard.md
+      - user-guide/operate.md
+  - title: Model repository and settings
+    pages:
+      - reference/repository.md
+      - reference/configuration.md
+      - reference/scheduling.md
+      - reference/tensors.md
+      - reference/auth.md
+  - title: Transports
+    pages:
+      - reference/rest.md
+      - reference/grpc.md
+      - reference/nats.md
+  - title: Operations
+    pages:
+      - reference/metrics.md
+      - reference/images.md
+      - reference/catalog.md

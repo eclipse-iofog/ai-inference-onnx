@@ -1,3 +1,9 @@
+---
+title: What the engine is
+description: What the ONNX inference engine and its dashboard are, the ports they listen on, and how a directory on disk becomes a model.
+audience: operator
+---
+
 # What the engine is
 
 One process loads ONNX models from a directory and serves them with the KServe Open Inference Protocol, version 2. A second process, the dashboard, reads metrics. The dashboard does not run a model. The engine does not register itself with the Controller. The platform places the files. The engine watches them.

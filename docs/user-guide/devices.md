@@ -1,6 +1,12 @@
+---
+title: Choose an image and pass a device
+description: Pick the engine image variant for your accelerator, keep uid 10001, add host group ids and mount the cache volume.
+audience: operator
+---
+
 # Choose an image and pass a device
 
-The image tag selects the execution provider. There is no configuration key for it. ONNX Runtime is 1.31.0 in every engine image. The variant table, the architectures, and the SDK versions are in [Images](../reference/images.md).
+The image tag selects the execution provider. There is no configuration key for it. Every engine image carries the same ONNX Runtime version. The variant table, the architectures, and the SDK versions are in [Images](../reference/images.md).
 
 After the library loads, the engine uses the first provider that library reports, in this order: TensorRT, then CUDA, then MIGraphX, OpenVINO, QNN, and otherwise CPU. It logs the chain once at start, on the `runtime` line. If that provider cannot start, the model is `UNAVAILABLE` with the reason, and the engine does not retry on CPU. After the provider has started, an unsupported node may still run on CPU. That is graph partitioning.
 
@@ -36,7 +42,7 @@ docker run --rm --read-only --tmpfs /tmp \
   -p 8000:8000 -p 8001:8001 -p 8002:8002 \
   -v "$PWD/models:/models:ro" \
   -v engine-cache:/var/cache/inference \
-  ghcr.io/eclipse-iofog/ai-inference-onnx:0.1.0-ort1.31.0-cuda12
+  ghcr.io/eclipse-iofog/ai-inference-onnx:{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-cuda12
 ```
 
 `--group-add` keeps the primary group at `10001`. Do not pass `--user 10001:44`. That replaces the primary group.
@@ -75,7 +81,7 @@ volumes:
     scope: private
 ```
 
-`scope: private` keeps one engine's cache. The volume must be writable by uid `10001`. A fresh volume owned by root, with no write bit for that uid, fails the same way a missing mount fails: the provider or the session cannot create `cuda` or `tensorrt`, and the model stays `UNAVAILABLE` with the reason.
+`scope: private` keeps one engine's cache. The volume must be writable by uid `10001`. A fresh volume owned by root, with no write bit for that uid, fails like a missing mount. The provider or the session cannot create `cuda` or `tensorrt`, and the model stays `UNAVAILABLE` with the reason.
 
 `/tmp` is a tmpfs. The image's `/tmp` is on the root filesystem, so a read-only root leaves it unwritable.
 

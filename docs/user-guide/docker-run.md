@@ -1,3 +1,9 @@
+---
+title: Run the container
+description: Start the CPU engine image with docker or podman, then read health, server metadata, the model list and a model signature.
+audience: operator
+---
+
 # Run the container
 
 This page starts the CPU image, then reads health, server metadata, the model list, and one signature. Infer comes after you have seen the signature. The image tag and the device variants are in [Images](../reference/images.md).
@@ -16,7 +22,7 @@ docker run --rm --read-only --tmpfs /tmp \
   -p 8002:8002 \
   -v "$PWD/models:/models:ro" \
   -v engine-cache:/var/cache/inference \
-  ghcr.io/eclipse-iofog/ai-inference-onnx:0.1.0-ort1.31.0-cpu
+  ghcr.io/eclipse-iofog/ai-inference-onnx:{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-cpu
 ```
 
 `podman run` takes the same image and the same variables. `--read-only` makes the root filesystem read-only. `--tmpfs /tmp` gives the process a writable `/tmp`. The named volume `engine-cache` is mounted read-write at `/var/cache/inference`. The CPU image can serve `add` without that volume. CUDA writes its cache under `/var/cache/inference/cuda`, and TensorRT writes its engine cache and timing cache under `/var/cache/inference/tensorrt`. Mount the volume before you run those images. The volume must be writable by uid `10001`. A root-owned empty volume leaves the process unable to create those directories. [Choose an image and pass a device](devices.md) is the full container shape, including host group ids.
@@ -45,14 +51,14 @@ curl -sS http://127.0.0.1:8000/v2
 ```json
 {
   "name": "<server id>",
-  "version": "0.1.0",
+  "version": "{{ONNX_VERSION}}",
   "extensions": [
     "binary_tensor_data",
     "model_repository",
     "parameters",
     "schedule_policy",
     "execution_providers:CPUExecutionProvider",
-    "ort_version:1.31.0"
+    "ort_version:{{ONNX_RUNTIME_VERSION}}"
   ]
 }
 ```

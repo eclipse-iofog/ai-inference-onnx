@@ -1,3 +1,9 @@
+---
+title: Call infer on REST
+description: Send a JSON tensor to the add model on port 8000, read the response, and decide which errors are worth a retry.
+audience: developer
+---
+
 # Call infer on REST
 
 REST listens on port 8000. This page uses the signature you read in [Run the container](docker-run.md). The `add` model takes float32 inputs `A` and `B`, each of shape `[2, 3]`, and returns float32 `C`. Ones plus twos are threes. The served version is `"1"`.

@@ -1,4 +1,10 @@
-# NATS
+---
+title: NATS reference
+description: The NATS subjects the engine serves, inline transfer and rendezvous for large tensors, and the connection settings.
+audience: developer
+---
+
+# NATS reference
 
 NATS is off unless both `natsServerUrl` and `natsCredsPath` are set. The platform injects them. A missing value does not stop REST or gRPC. When the dial fails, the process stays up and retries.
 

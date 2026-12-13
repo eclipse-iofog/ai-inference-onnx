@@ -1,3 +1,11 @@
+---
+title: ai-inference-onnx
+description: The ONNX inference server for an edge node. Images, tags, a first run, the model layout, transports, authentication and settings.
+audience: operator
+---
+
+<!-- docs-lint-disable-file N1,V1: this repo publishes to two registries and names both; the image tag table is the support matrix for this release. -->
+
 # ai-inference-onnx
 
 [![CI](https://github.com/eclipse-iofog/ai-inference-onnx/actions/workflows/ci.yml/badge.svg)](https://github.com/eclipse-iofog/ai-inference-onnx/actions/workflows/ci.yml)
@@ -36,7 +44,7 @@
 
 Language is Go 1.26.11. License is [EPL-2.0](LICENSE).
 
-Read [the user guide](docs/user-guide/) from the first page to the last. It starts with what the process is, runs the container, reads a signature, then covers batching, the three transports, authentication, a device, and the Edgelet catalog. The [reference](docs/reference/) is the lookup for a key, a subject, a metric name, or an image tag.
+Read [the user guide](docs/user-guide/README.md) from the first page to the last. It starts with what the process is, runs the container, reads a signature, then covers batching, the three transports, authentication, a device, and the Edgelet catalog. The reference pages are the lookup for a key, a subject, a metric name, or an image tag. Start from [Engine configuration reference](docs/reference/configuration.md) or [Engine and dashboard images](docs/reference/images.md).
 
 ## What you deploy
 
@@ -249,10 +257,10 @@ One JSON logger writes to stdout. After settings load, each line includes the se
 
 ## Documentation
 
-| | |
+| Page | What it covers |
 |---|---|
-| [docs/user-guide/](docs/user-guide/) | The path from a first container to a catalog: signature, batching, REST, binary tensors, gRPC, auth, devices, NATS, dashboard |
-| [docs/reference/](docs/reference/) | Repository, configuration, scheduling, tensors, authentication, REST, gRPC, NATS, metrics, images, catalog |
+| [User guide](docs/user-guide/README.md) | The path from a first container to a catalog: signature, batching, REST, binary tensors, gRPC, auth, devices, NATS, dashboard |
+| Reference | [Repository](docs/reference/repository.md), [configuration](docs/reference/configuration.md), [scheduling](docs/reference/scheduling.md), [tensors](docs/reference/tensors.md), [authentication](docs/reference/auth.md), [REST](docs/reference/rest.md), [gRPC](docs/reference/grpc.md), [NATS](docs/reference/nats.md), [metrics](docs/reference/metrics.md), [images](docs/reference/images.md), [catalog](docs/reference/catalog.md) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
