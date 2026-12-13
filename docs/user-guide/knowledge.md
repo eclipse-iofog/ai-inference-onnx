@@ -1,3 +1,9 @@
+---
+title: Add a knowledge item
+description: Hold a model in UNAVAILABLE until a named knowledge directory, such as a label set or vocabulary, exists on the node.
+audience: operator
+---
+
 # Add a knowledge item
 
 Knowledge is a directory the model waits for. The engine does not read the files inside it, does not assume a `data/` subdirectory, and does not treat the item as a model or a session. Use it when a model must not become `READY` until a label set, a vocabulary directory, or another artifact is mounted beside it.

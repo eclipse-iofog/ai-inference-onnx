@@ -1,3 +1,9 @@
+---
+title: Call infer on NATS
+description: Call a model from another node over NATS. Publish an inline request, then use a rendezvous upload for large tensors.
+audience: developer
+---
+
 # Call infer on NATS
 
 NATS is how a caller on another node runs a model. An Edgelet JWT verifies only on the node that signed it, so REST and gRPC from another node fail authentication. NATS account and user rules authenticate the connection. The engine does not check the service-account JWT on this path.
@@ -105,7 +111,15 @@ asyncio.run(main())
 
 A suffix larger than `max_payload` is several slices. Each slice is its own request, with the same `Inference-Id`, and each slice stays under `max_payload`. Append order is the byte order of the suffix. The reply to every slice except the last is an empty `200`. Wait for that reply before sending the next slice. The last slice's reply is the infer result.
 
-The engine waits 5 seconds for the first slice, and 5 seconds again after each intermediate slice. A slice that does not arrive in that time aborts the upload. These are also 400: an empty slice, a slice past the declared length, a missing or repeated `Inference-Id`, a second slice before the previous reply, and a slice after the suffix is complete. The full table is on the [NATS](../reference/nats.md) page.
+The engine waits 5 seconds for the first slice, and 5 seconds again after each intermediate slice. A slice that does not arrive in that time aborts the upload. These are also 400:
+
+- an empty slice
+- a slice past the declared length
+- a missing or repeated `Inference-Id`
+- a second slice before the previous reply
+- a slice after the suffix is complete
+
+The full table is on the [NATS](../reference/nats.md) page.
 
 A suffix length of `0` is not an upload. The header message is handled as inline JSON, and the reply has no `Inference-Accept`.
 

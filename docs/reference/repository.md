@@ -1,4 +1,10 @@
-# Model repository
+---
+title: Model repository reference
+description: Which file in a model directory the engine serves, how versions and the knowledge name file work, and when a reload starts.
+audience: operator
+---
+
+# Model repository reference
 
 The engine loads every child directory of the models root. The directory name is the model name. A symlink to a directory is a model, and the link name is the model name. A directory whose name starts with `..` is not a model. A regular file in the models root is ignored. The knowledge root is a separate directory, and the engine does not scan it for ONNX files.
 
@@ -8,7 +14,7 @@ A URL or gRPC version is a decimal integer with no leading zero. `latest` and `v
 
 ## Flat artifact
 
-```
+```text
 /models/wafer-defect/wafer-defect.onnx
 ```
 
@@ -16,7 +22,7 @@ A URL or gRPC version is a decimal integer with no leading zero. `latest` and `v
 
 ## `model.onnx` wins
 
-```
+```text
 /models/wafer-defect/model.onnx
 /models/wafer-defect/wafer-defect.onnx
 ```
@@ -27,7 +33,7 @@ When several top-level `.onnx` files are present and none is named `model.onnx`,
 
 ## Numeric version directories
 
-```
+```text
 /models/wafer-defect/1/model.onnx
 /models/wafer-defect/2/model.onnx
 ```
@@ -40,7 +46,7 @@ Config may select every version, the latest of N, or a specific list. The policy
 
 ## No ONNX file
 
-```
+```text
 /models/tiny-gpt2/config.json
 /models/tiny-gpt2/vocab.json
 ```
@@ -60,7 +66,7 @@ A sibling `.onnx.data` file is external data and is loaded with the model. `voca
 
 A model names knowledge with an optional text file called `knowledge` at the top of the model directory, beside `config.pbtxt`, not inside a version directory. The file is UTF-8. One name per line. Blank lines and lines whose first non-space character is `#` are ignored. A name is one path segment: no `/`, no `\`, not `.` or `..`, and no `*` or `>`. Duplicate names count once.
 
-```
+```text
 # line labels shipped with the model
 wafer-labels
 ```

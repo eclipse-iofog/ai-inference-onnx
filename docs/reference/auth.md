@@ -1,4 +1,10 @@
-# Authentication
+---
+title: Authentication reference
+description: The disabled, edgelet and static authentication modes, which calls stay open, and how the engine chooses its API group.
+audience: operator
+---
+
+# Authentication reference
 
 `authMode` is required. If neither the environment nor the config file sets it, the process exits. The value is `disabled`, `edgelet`, or `static`. It applies to REST and gRPC.
 
@@ -32,7 +38,7 @@ The group is chosen once at startup. The checker reads that group.
 2. `EDGELET_APPLICATION_NAME` and `EDGELET_MICROSERVICE_NAME`, when both are set and the prefix is unset. The group is `{application}.{microservice}.inference.iofog.org/v2`.
 3. `inference.iofog.org/v2`, when the prefix is unset and either platform name is missing.
 
-The prefix, and each platform name used in the group, must be DNS labels: lowercase letters, digits, and hyphens, separated by dots. A label starts and ends with a letter or digit, and it is at most 63 characters. The name in front of `/v2` is at most 253 characters. A prefix that is not made of DNS labels exits the process in every auth mode. `edgelet` also exits when both platform names are set, the prefix is unset, and either name is not a DNS label. `static` and `disabled` do not read the group. In those modes an unusable platform name leaves the group at `inference.iofog.org/v2`.
+The prefix, and each platform name used in the group, must be DNS labels: lowercase letters, digits, and hyphens, separated by dots. A label starts and ends with a letter or digit, and it is at most 63 characters. The name in front of `/v2` is at most 253 characters. A prefix that is not made of DNS labels exits the process in every auth mode. `edgelet` also exits in one more case. Both platform names are set, the prefix is unset, and either name is not a DNS label. `static` and `disabled` do not read the group. In those modes an unusable platform name leaves the group at `inference.iofog.org/v2`.
 
 Engines that should accept the same role set the same prefix. The application and microservice names still identify the process in metrics and on the dashboard. `start` logs the group as `api_group`.
 

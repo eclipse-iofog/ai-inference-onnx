@@ -1,4 +1,10 @@
-# Tensors
+---
+title: Tensor reference
+description: The tensor datatypes the engine accepts, their JSON forms, and the binary layout of a request and a response.
+audience: developer
+---
+
+# Tensor reference
 
 The wire datatypes and the binary layout. The worked requests are in [Send a binary tensor](../user-guide/binary-tensor.md).
 

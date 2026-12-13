@@ -1,3 +1,9 @@
+---
+title: Send a binary tensor
+description: When to send tensor bytes instead of JSON, how to choose a datatype, and how to return large outputs as bytes.
+audience: developer
+---
+
 # Send a binary tensor
 
 JSON is the right body for a short `FP32` tensor. Bytes are the right body for an image, a long integer, `FP16`, `BF16`, or any output you do not want expanded as JSON numbers. The lookup table is [Tensors](../reference/tensors.md).

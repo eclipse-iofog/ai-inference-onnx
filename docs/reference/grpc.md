@@ -1,4 +1,10 @@
-# gRPC
+---
+title: gRPC API reference
+description: The Open Inference Protocol RPCs on the gRPC port over h2c, their metadata and the status codes they return.
+audience: developer
+---
+
+# gRPC API reference
 
 gRPC listens on port 8001. With [TLS](configuration.md) off, which is the default, the listener is h2c. When TLS is on, it presents the same certificate as REST. The service is `inference.GRPCInferenceService`.
 

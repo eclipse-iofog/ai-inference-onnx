@@ -1,3 +1,9 @@
+---
+title: User guide
+description: Sixteen pages, read in order, that take you from the first container run to a model served on REST, gRPC and NATS under Edgelet.
+audience: operator
+---
+
 # User guide
 
 Read these pages in order. The committed `add` model is the first model you call. Later pages use the same calls on a model you place yourself.
@@ -21,4 +27,4 @@ Read these pages in order. The committed `add` model is the first model you call
 | 15 | [Read the dashboard](dashboard.md) | Read rate, latency, and queue depth for the last 15 minutes |
 | 16 | [Operate the engine](operate.md) | Trace a model that stays `UNAVAILABLE` from the log to the index |
 
-The lookup pages are in the [reference](../reference/).
+The lookup pages start at [Engine configuration reference](../reference/configuration.md).

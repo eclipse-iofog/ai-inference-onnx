@@ -1,3 +1,9 @@
+---
+title: How a request is scheduled
+description: How the per-model queue, the execution slot and batching decide when a request runs, and when it gets a 503 or a 504.
+audience: developer
+---
+
 # How a request is scheduled
 
 Each selected model version has one queue and one execution slot. The slot runs one batch at a time. The queue holds the requests that are waiting for that slot. The batch inside the slot is not counted in the queue.

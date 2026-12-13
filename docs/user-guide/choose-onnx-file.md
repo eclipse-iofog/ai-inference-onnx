@@ -1,3 +1,9 @@
+---
+title: Choose the ONNX file
+description: The four model directory layouts and how the engine picks the ONNX file it serves from each one.
+audience: operator
+---
+
 # Choose the ONNX file
 
 The directory name is the model name. These are the four layouts. The same rules, with the directory trees, are in [Repository](../reference/repository.md).

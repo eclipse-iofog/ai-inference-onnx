@@ -1,3 +1,9 @@
+---
+title: Read the dashboard
+description: Read request rate, latency, errors and queue depth for each node, model and engine over the last 15 minutes.
+audience: operator
+---
+
 # Read the dashboard
 
 Open port 8080. The three views are Nodes, Models, and Engine. The dashboard does not run inference, and it does not read the engine config file. It subscribes to `inference.metrics.engines.>`. There is no queue group, so two dashboards both receive every snapshot.

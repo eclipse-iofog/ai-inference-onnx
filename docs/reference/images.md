@@ -1,4 +1,12 @@
-# Images
+---
+title: Engine and dashboard images
+description: The engine, dashboard and runtime images, their tags, accelerator variants and platforms, the cache volume and device groups.
+audience: operator
+---
+
+<!-- docs-lint-disable-file N1,V1: images are published to two registries and this page names both; the tag and SDK tables are the support matrix for this release. -->
+
+# Engine and dashboard images
 
 Each GitHub remote publishes its own names on GHCR. A tag on one GitHub remote publishes only that remote's names.
 
