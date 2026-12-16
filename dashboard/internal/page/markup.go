@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-const stylesheet = `:root {
+const lightColors = `:root {
   color-scheme: light;
   --ds-bg: #FFFFFF;
   --ds-bg-subtle: #F6F7F8;
@@ -45,35 +45,43 @@ const stylesheet = `:root {
   --rate-backend: #FF7266;
   --rate-other: #A0A5AC;
 }
+`
+
+// darkColors are the dark theme values. They apply when the dark theme is chosen,
+// or when no theme is chosen and the browser prefers dark.
+const darkColors = `  color-scheme: dark;
+  --ds-bg: #001426;
+  --ds-bg-subtle: #0A1622;
+  --ds-surface: #0F1D2B;
+  --ds-border: #22344A;
+  --ds-text: #F6F7F8;
+  --ds-text-muted: #BFC3C8;
+  --ds-link: #88D2CE;
+  --ds-focus: #48B9B3;
+  --ds-selected-bg: #152536;
+  --ds-success: #61BC77;
+  --ds-success-bg: #0E2A22;
+  --ds-warning: #D79626;
+  --ds-error: #FF7266;
+  --ds-error-bg: #33191B;
+  --ds-info: #52A9FE;
+  --chart-1: #6EABDD;
+  --chart-2: #48B9B3;
+  --chart-3: #9A96FF;
+  --chart-4: #C2DFF8;
+  --chart-5: #B7E6E2;
+  --chart-other: #848A92;
+  --rate-rejected: #D79626;
+  --rate-canceled: #6EABDD;
+  --rate-backend: #FFA89E;
+  --rate-other: #848A92;
+`
+
+const stylesheet = lightColors + `:root[data-theme="dark"] {
+` + darkColors + `}
 @media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --ds-bg: #001426;
-    --ds-bg-subtle: #0A1622;
-    --ds-surface: #0F1D2B;
-    --ds-border: #22344A;
-    --ds-text: #F6F7F8;
-    --ds-text-muted: #BFC3C8;
-    --ds-link: #88D2CE;
-    --ds-focus: #48B9B3;
-    --ds-selected-bg: #152536;
-    --ds-success: #61BC77;
-    --ds-success-bg: #0E2A22;
-    --ds-warning: #D79626;
-    --ds-error: #FF7266;
-    --ds-error-bg: #33191B;
-    --ds-info: #52A9FE;
-    --chart-1: #6EABDD;
-    --chart-2: #48B9B3;
-    --chart-3: #9A96FF;
-    --chart-4: #C2DFF8;
-    --chart-5: #B7E6E2;
-    --chart-other: #848A92;
-    --rate-rejected: #D79626;
-    --rate-canceled: #6EABDD;
-    --rate-backend: #FFA89E;
-    --rate-other: #848A92;
-  }
+  :root:not([data-theme="light"]) {
+` + darkColors + `  }
 }
 body {
   margin: 0;
@@ -120,6 +128,43 @@ a.nav:hover {
   background: var(--ds-surface);
 }
 a.nav.active {
+  background: var(--ds-selected-bg);
+  color: var(--ds-text);
+  font-weight: 600;
+}
+.theme {
+  margin-top: auto;
+  padding: 12px 12px 0;
+  border-top: 1px solid var(--ds-border);
+}
+.theme-label {
+  margin: 0 0 6px;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.theme-options {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+}
+a.theme-option {
+  flex: 1;
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  text-decoration: none;
+}
+a.theme-option:hover {
+  color: var(--ds-text);
+}
+a.theme-option.active {
   background: var(--ds-selected-bg);
   color: var(--ds-text);
   font-weight: 600;
@@ -442,6 +487,15 @@ span.chip.unknown {
     padding: 0 8px 0 12px;
     border-bottom: 0;
   }
+  .theme {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border-top: 0;
+  }
+  .theme-label { margin: 0; }
   main { padding: 20px 16px 32px; }
   dl { grid-template-columns: 1fr; }
   .charts { grid-template-columns: 1fr; }
@@ -453,7 +507,7 @@ span.chip.unknown {
 
 const markup = `
 {{define "top"}}<!DOCTYPE html>
-<html lang="en">
+<html lang="en"{{if .Theme}} data-theme="{{.Theme}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -469,6 +523,10 @@ const markup = `
 <p class="brand">Inference</p>
 <a class="nav{{if .NodesActive}} active{{end}}" href="/nodes">Nodes</a>
 <a class="nav{{if .ModelsActive}} active{{end}}" href="/models">Models</a>
+<div class="theme" role="group" aria-labelledby="theme-label">
+<p class="theme-label" id="theme-label">Theme</p>
+<div class="theme-options">{{range .Themes}}<a class="theme-option{{if .Active}} active{{end}}" href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>
+</div>
 </nav>
 {{end}}
 

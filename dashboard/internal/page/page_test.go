@@ -74,7 +74,7 @@ func TestFixtureViews(t *testing.T) {
 	snapshots, _ := keepFixtures(t)
 
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(models, "wafer-defect") != 1 {
 		t.Fatalf("wafer-defect count %d", strings.Count(models, "wafer-defect"))
@@ -102,7 +102,7 @@ func TestFixtureViews(t *testing.T) {
 	}
 
 	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(nodes, `class="card"`) != 2 || strings.Count(nodes, `class="engine"`) != 2 {
 		t.Fatal("cards")
@@ -121,7 +121,7 @@ func TestFixtureViews(t *testing.T) {
 	}
 
 	engineB := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
 	})
 	for _, text := range []string{
 		"<h1>wafer-engine-b</h1>",
@@ -172,7 +172,7 @@ func TestFixtureViews(t *testing.T) {
 	}
 
 	engineA := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(engineA, "<h1>wafer-engine</h1>") || !strings.Contains(engineA, "<p>Queue depth 0</p>") {
 		t.Fatal("engine-a queue")
@@ -202,7 +202,7 @@ func TestIntervalGraph(t *testing.T) {
 		t.Fatal("second snapshot was dropped")
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	for _, text := range []string{
 		"<svg",
@@ -228,13 +228,13 @@ func TestIntervalGraph(t *testing.T) {
 		t.Fatal("zero failure reasons")
 	}
 	selected := render(t, func(w io.Writer) error {
-		return page.EngineModel(w, snapshots, "engine-a", "wafer-defect", page.ConnectionUp)
+		return page.EngineModel(w, snapshots, "engine-a", "wafer-defect", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(selected, "0.100 ms") || !strings.Contains(selected, `chip-on" href="/engines/engine-a?model=wafer-defect"`) {
 		t.Fatal("model filter")
 	}
 	missing := render(t, func(w io.Writer) error {
-		return page.EngineModel(w, snapshots, "engine-a", "missing", page.ConnectionUp)
+		return page.EngineModel(w, snapshots, "engine-a", "missing", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(missing, "This model is not on the latest snapshot.") != 5 || strings.Contains(missing, "<svg") || strings.Contains(missing, "version:1") {
 		t.Fatal("missing model")
@@ -247,7 +247,7 @@ func TestIntervalGraph(t *testing.T) {
 		t.Fatal("third snapshot was dropped")
 	}
 	line := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(line, "<polyline") || strings.Contains(line, "<canvas") {
 		t.Fatal("latency line")
@@ -261,7 +261,7 @@ func TestIntervalGraph(t *testing.T) {
 		t.Fatal("reset was dropped")
 	}
 	after := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(after, "Request latency unknown") || !strings.Contains(after, "0.100 ms") {
 		t.Fatal("reset interval")
@@ -284,20 +284,20 @@ func TestQuietIntervalKeepsTheWindow(t *testing.T) {
 		t.Fatal("quiet snapshot was dropped")
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(engine, "Request latency unknown") || !strings.Contains(engine, "0.100 ms") || !strings.Contains(engine, "0.100 /s") {
 		t.Fatal("quiet interval cleared the window")
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	row := between(t, models, "<tbody>", "</tbody>")
 	if !strings.Contains(row, "0.100 ms") || !strings.Contains(row, "0.100 /s") || strings.Contains(row, "unknown") {
 		t.Fatal("models window")
 	}
 	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(nodes, "0.100 ms") || strings.Contains(between(t, nodes, "<tbody>", "</tbody>"), "unknown") {
 		t.Fatal("nodes window")
@@ -315,7 +315,7 @@ func TestGraphKeepsFifteenMinutes(t *testing.T) {
 		}
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(engine, "2026-10-16T12:00:10Z") {
 		t.Fatal("a point older than 15 minutes stayed on the graph")
@@ -359,7 +359,7 @@ func TestLatencyGraphUsesALogScale(t *testing.T) {
 		}
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(engine, "milliseconds, log scale") != 2 || strings.Contains(engine, "Queue latency</h2>\n<p class=\"unit\">milliseconds, log scale") {
 		t.Fatal("log scale")
@@ -375,7 +375,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 
 	*now = at.Add(29 * time.Second)
 	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(nodes, `class="engine"`) != 2 || !strings.Contains(nodes, "engine-a") || !strings.Contains(nodes, "node-1") {
 		t.Fatal("age 29 seconds left the nodes list")
@@ -383,7 +383,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 
 	*now = at.Add(30 * time.Second)
 	nodes = render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(nodes, "engine-a") || strings.Contains(nodes, "node-1") || strings.Contains(nodes, "No engines.") {
 		t.Fatal("age 30 seconds stayed on the nodes list")
@@ -392,7 +392,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 		t.Fatal("the newer engine left the nodes list")
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(models, "engine-a") || !strings.Contains(models, "engine-b") || strings.Contains(models, "0.050 ms") || strings.Contains(models, "0.150 ms") {
 		t.Fatal("age 30 seconds stayed on the models list")
@@ -401,7 +401,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 		t.Fatal("model row")
 	}
 	stale := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(stale, "This engine is stale.") != 2 {
 		t.Fatalf("stale text %d", strings.Count(stale, "This engine is stale."))
@@ -415,7 +415,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 		}
 	}
 	live := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(live, "This engine is stale.") || !strings.Contains(live, "<p>Queue depth 1</p>") {
 		t.Fatal("engine-b was marked stale")
@@ -423,10 +423,10 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 
 	*now = at.Add(40 * time.Second)
 	nodes = render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	models = render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(nodes, "No engines.") || strings.Contains(nodes, "engine-b") || strings.Count(nodes, `class="engine"`) != 0 {
 		t.Fatal("both engines stayed on the nodes list")
@@ -435,7 +435,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 		t.Fatal("both engines stayed on the models list")
 	}
 	staleB := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionDown)
+		return page.Engine(w, snapshots, "engine-b", page.ConnectionDown, page.ThemeAuto)
 	})
 	if !strings.Contains(staleB, "This engine is stale.") || !strings.Contains(staleB, "NATS is not connected.") {
 		t.Fatal("stale page connection")
@@ -449,13 +449,13 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 		t.Fatal("later snapshot was dropped")
 	}
 	nodes = render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(nodes, "engine-a") || !strings.Contains(nodes, "node-1") {
 		t.Fatal("later snapshot stayed off the nodes list")
 	}
 	restored := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(restored, "This engine is stale.") || !strings.Contains(restored, "wafer-defect") {
 		t.Fatal("later snapshot stayed stale")
@@ -465,7 +465,7 @@ func TestStaleEngineLeavesTheLists(t *testing.T) {
 func TestUnknownEngine(t *testing.T) {
 	snapshots, _ := keepFixtures(t)
 	unknown := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-missing", page.ConnectionNotConfigured)
+		return page.Engine(w, snapshots, "engine-missing", page.ConnectionNotConfigured, page.ThemeAuto)
 	})
 	if strings.Count(unknown, "This engine is unknown.") != 2 {
 		t.Fatalf("unknown text %d", strings.Count(unknown, "This engine is unknown."))
@@ -484,7 +484,7 @@ func TestUnknownEngine(t *testing.T) {
 
 	var empty *store.Store
 	again := render(t, func(w io.Writer) error {
-		return page.Engine(w, empty, "engine-a", page.ConnectionUp)
+		return page.Engine(w, empty, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(again, "This engine is unknown.") || strings.Contains(again, "No engines.") {
 		t.Fatal("nil store")
@@ -498,13 +498,13 @@ func TestConnectionSentences(t *testing.T) {
 		write func(io.Writer, page.Connection) error
 	}{
 		{name: "nodes", write: func(w io.Writer, conn page.Connection) error {
-			return page.Nodes(w, snapshots, conn)
+			return page.Nodes(w, snapshots, conn, page.ThemeAuto)
 		}},
 		{name: "models", write: func(w io.Writer, conn page.Connection) error {
-			return page.Models(w, snapshots, conn)
+			return page.Models(w, snapshots, conn, page.ThemeAuto)
 		}},
 		{name: "engine", write: func(w io.Writer, conn page.Connection) error {
-			return page.Engine(w, snapshots, "engine-b", conn)
+			return page.Engine(w, snapshots, "engine-b", conn, page.ThemeAuto)
 		}},
 	}
 	for _, view := range views {
@@ -532,8 +532,8 @@ func TestConnectionSentences(t *testing.T) {
 
 	empty := store.New(func() time.Time { return fixtureAt() })
 	for _, write := range []func(io.Writer) error{
-		func(w io.Writer) error { return page.Nodes(w, empty, page.ConnectionUp) },
-		func(w io.Writer) error { return page.Models(w, empty, page.ConnectionUp) },
+		func(w io.Writer) error { return page.Nodes(w, empty, page.ConnectionUp, page.ThemeAuto) },
+		func(w io.Writer) error { return page.Models(w, empty, page.ConnectionUp, page.ThemeAuto) },
 	} {
 		body := render(t, write)
 		if !strings.Contains(body, "No engines.") {
@@ -544,7 +544,7 @@ func TestConnectionSentences(t *testing.T) {
 		}
 	}
 	unset := render(t, func(w io.Writer) error {
-		return page.Nodes(w, empty, page.ConnectionNotConfigured)
+		return page.Nodes(w, empty, page.ConnectionNotConfigured, page.ThemeAuto)
 	})
 	if !strings.Contains(unset, "No engines.") || !strings.Contains(unset, "NATS is not configured.") || strings.Contains(unset, "NATS is not connected.") {
 		t.Fatal("unset empty nodes")
@@ -561,7 +561,7 @@ func TestSnapshotTextIsEscaped(t *testing.T) {
 		t.Fatal("snapshot was dropped")
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(models, "<script") || strings.Contains(models, "<img") {
 		t.Fatal("models page emitted a tag")
@@ -570,7 +570,7 @@ func TestSnapshotTextIsEscaped(t *testing.T) {
 		t.Fatal("escaped text was dropped")
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "eng<script", page.ConnectionUp)
+		return page.Engine(w, snapshots, "eng<script", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(engine, "<script") || strings.Contains(engine, "<img") {
 		t.Fatal("engine page emitted a tag")
@@ -609,7 +609,7 @@ func TestUnsetNodeIsLast(t *testing.T) {
 		t.Fatal("unset node was dropped")
 	}
 	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	node1 := strings.Index(nodes, "node-1")
 	node2 := strings.Index(nodes, "node-2")
@@ -633,13 +633,13 @@ func TestUnsetNodeIsLast(t *testing.T) {
 		t.Fatal("engine-d")
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(models, `class="model"`) != 1 || strings.Contains(models, "No engines.") {
 		t.Fatal("models page")
 	}
 	detail := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-d", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-d", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(detail, "<h1>engine-d</h1>") {
 		t.Fatal("heading")
@@ -667,7 +667,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		}
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(models, "0 /s") || strings.Contains(models, "0.150 ms") || strings.Contains(models, "0.100 ms") || strings.Contains(models, "0.083 ms") {
 		t.Fatal("models latency")
@@ -676,7 +676,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("server ids")
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(engine, "<p>Queue depth 4</p>") || strings.Contains(engine, "<p>Queue depth 7</p>") || strings.Contains(engine, "<p>Queue depth 1</p>") {
 		t.Fatal("queue depth")
@@ -694,7 +694,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("sample latency")
 	}
 	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(nodes, `class="engine"`) != 1 || strings.Count(nodes, `class="card"`) != 1 {
 		t.Fatal("one engine")
@@ -707,7 +707,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("snapshot was dropped")
 	}
 	models = render(t, func(w io.Writer) error {
-		return page.Models(w, quiet, page.ConnectionUp)
+		return page.Models(w, quiet, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(models, `<span class="unknown">unknown</span>`) {
 		t.Fatal("unknown latency")
@@ -716,7 +716,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("divide")
 	}
 	sample := render(t, func(w io.Writer) error {
-		return page.Engine(w, quiet, "engine-a", page.ConnectionUp)
+		return page.Engine(w, quiet, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(sample, "Request latency unknown") || strings.Contains(sample, "NaN") || strings.Contains(sample, "+Inf") || strings.Contains(sample, "-Inf") {
 		t.Fatal("sample latency")
@@ -732,7 +732,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("zero duration interval was dropped")
 	}
 	models = render(t, func(w io.Writer) error {
-		return page.Models(w, zero, page.ConnectionUp)
+		return page.Models(w, zero, page.ConnectionUp, page.ThemeAuto)
 	})
 	row := between(t, models, "<tbody>", "</tbody>")
 	if !strings.Contains(row, "0.000 ms") || strings.Contains(row, "unknown") {
@@ -751,7 +751,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("interval was dropped")
 	}
 	models = render(t, func(w io.Writer) error {
-		return page.Models(w, fraction, page.ConnectionUp)
+		return page.Models(w, fraction, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(models, "0.077 ms") || strings.Contains(models, "0.078") || strings.Contains(models, "77.5") {
 		t.Fatal("truncated latency")
@@ -764,7 +764,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("snapshot was dropped")
 	}
 	engine = render(t, func(w io.Writer) error {
-		return page.Engine(w, batch, "engine-a", page.ConnectionUp)
+		return page.Engine(w, batch, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(engine, "<p>Average batch size 1.66</p>") || strings.Contains(engine, "1.67") {
 		t.Fatal("truncated batch")
@@ -776,7 +776,7 @@ func TestRatiosAndSamples(t *testing.T) {
 		t.Fatal("snapshot was dropped")
 	}
 	engine = render(t, func(w io.Writer) error {
-		return page.Engine(w, noExec, "engine-a", page.ConnectionUp)
+		return page.Engine(w, noExec, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(engine, `<p class="unknown">Average batch size unknown</p>`) || strings.Contains(engine, "NaN") || strings.Contains(engine, "+Inf") || strings.Contains(engine, "-Inf") {
 		t.Fatal("unknown batch")
@@ -794,7 +794,7 @@ func TestSecondModelNameAndStates(t *testing.T) {
 		t.Fatal("engine-b was dropped")
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(models, `class="model"`) != 2 {
 		t.Fatal("rows")
@@ -854,13 +854,13 @@ func TestSecondModelNameAndStates(t *testing.T) {
 		t.Fatal("snapshot was dropped")
 	}
 	models = render(t, func(w io.Writer) error {
-		return page.Models(w, versions, page.ConnectionUp)
+		return page.Models(w, versions, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(models, `class="model"`) != 1 || !strings.Contains(models, `<span class="state-unavailable">UNAVAILABLE</span>`) {
 		t.Fatal("one row")
 	}
 	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, versions, "engine-a", page.ConnectionUp)
+		return page.Engine(w, versions, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(engine, `class="card version"`) != 2 {
 		t.Fatal("versions")
@@ -896,7 +896,7 @@ func TestRuntimeBadges(t *testing.T) {
 		t.Fatal("engine-b was dropped")
 	}
 	engineA := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
 	})
 	for _, text := range []string{
 		`<dt>ONNX Runtime</dt><dd><span class="chip">1.31.0</span></dd>`,
@@ -911,13 +911,13 @@ func TestRuntimeBadges(t *testing.T) {
 		t.Fatal("provider order")
 	}
 	engineB := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp)
+		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(engineB, `<span class="chip unknown">unknown</span>`) || strings.Contains(engineB, "1.31.0") || strings.Contains(engineB, "cpu") {
 		t.Fatal("engine-b runtime")
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Contains(models, "cpu") || strings.Contains(models, "TensorrtExecutionProvider") || strings.Contains(models, "1.31.0") {
 		t.Fatal("models page")
@@ -939,13 +939,13 @@ func TestDroppedDocumentStaysOnThePage(t *testing.T) {
 		}
 	}
 	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp)
+		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if strings.Count(models, "wafer-defect") != 1 || !strings.Contains(models, "engine-a") {
 		t.Fatal("kept engine left the models page")
 	}
 	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp)
+		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
 	})
 	if !strings.Contains(nodes, "node-1") || !strings.Contains(nodes, "engine-a") {
 		t.Fatal("kept engine left the nodes page")
@@ -955,14 +955,16 @@ func TestDroppedDocumentStaysOnThePage(t *testing.T) {
 func TestWriterErrors(t *testing.T) {
 	snapshots, _ := keepFixtures(t)
 	var writer io.Writer
-	if err := page.Nodes(writer, snapshots, page.ConnectionUp); err == nil {
+	if err := page.Nodes(writer, snapshots, page.ConnectionUp, page.ThemeAuto); err == nil {
 		t.Fatal("nil writer")
 	}
 	broken := errWriter{}
 	for _, write := range []func(io.Writer) error{
-		func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp) },
-		func(w io.Writer) error { return page.Models(w, snapshots, page.ConnectionUp) },
-		func(w io.Writer) error { return page.Engine(w, snapshots, "engine-b", page.ConnectionUp) },
+		func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto) },
+		func(w io.Writer) error { return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto) },
+		func(w io.Writer) error {
+			return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
+		},
 	} {
 		if err := write(broken); err == nil {
 			t.Fatal("write error")
@@ -979,15 +981,15 @@ func TestRenderRaces(t *testing.T) {
 			defer group.Done()
 			for range 20 {
 				var buf bytes.Buffer
-				if err := page.Nodes(&buf, snapshots, page.ConnectionUp); err != nil {
+				if err := page.Nodes(&buf, snapshots, page.ConnectionUp, page.ThemeAuto); err != nil {
 					t.Error(err)
 				}
 				buf.Reset()
-				if err := page.Models(&buf, snapshots, page.ConnectionUp); err != nil {
+				if err := page.Models(&buf, snapshots, page.ConnectionUp, page.ThemeAuto); err != nil {
 					t.Error(err)
 				}
 				buf.Reset()
-				if err := page.Engine(&buf, snapshots, "engine-b", page.ConnectionUp); err != nil {
+				if err := page.Engine(&buf, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto); err != nil {
 					t.Error(err)
 				}
 			}
@@ -1028,6 +1030,9 @@ func assertShell(t *testing.T, body string) {
 		"--chart-1: #1E5E8D;",
 		"--chart-other: #A0A5AC;",
 		"@media (prefers-color-scheme: dark)",
+		`:root[data-theme="dark"] {`,
+		`:root:not([data-theme="light"]) {`,
+		"a.theme-option.active",
 		"--ds-bg: #001426;",
 		"--chart-1: #6EABDD;",
 		`http-equiv="refresh"`,
@@ -1065,8 +1070,11 @@ func assertShell(t *testing.T, body string) {
 		t.Fatal("stylesheet")
 	}
 	nav := between(t, body, "<nav", "</nav>")
-	if !strings.Contains(nav, "Inference") || strings.Count(nav, "<a ") != 2 {
+	if !strings.Contains(nav, "Inference") || strings.Count(nav, `<a class="nav`) != 2 || strings.Count(nav, `<a class="theme-option`) != 3 || strings.Count(nav, "<a ") != 5 {
 		t.Fatalf("sidebar %s", nav)
+	}
+	if strings.Count(nav, `href="/theme?`) != 3 || strings.Count(nav, `aria-current="true"`) != 1 {
+		t.Fatalf("theme links %s", nav)
 	}
 	if !strings.Contains(nav, `href="/nodes"`) || !strings.Contains(nav, `href="/models"`) || strings.Contains(nav, "/engines/") {
 		t.Fatalf("sidebar links %s", nav)
@@ -1136,4 +1144,69 @@ type errWriter struct{}
 
 func (errWriter) Write([]byte) (int, error) {
 	return 0, errors.New("write failed")
+}
+
+func TestThemeLinksReturnToThePage(t *testing.T) {
+	t.Parallel()
+	snapshots, _ := keepFixtures(t)
+	for _, tc := range []struct {
+		name  string
+		write func(io.Writer) error
+		next  string
+	}{
+		{"nodes", func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto) }, "%2Fnodes"},
+		{"models", func(w io.Writer) error { return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto) }, "%2Fmodels"},
+		{"engine", func(w io.Writer) error {
+			return page.EngineModel(w, snapshots, "engine a/b", "wafer&defect", page.ConnectionUp, page.ThemeAuto)
+		}, "%2Fengines%2Fengine%2520a%252Fb%3Fmodel%3Dwafer%2526defect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := render(t, tc.write)
+			for _, set := range []string{"light", "dark", "auto"} {
+				want := `href="/theme?next=` + tc.next + `&amp;set=` + set + `"`
+				if !strings.Contains(body, want) {
+					t.Fatalf("missing %s\n%s", want, body)
+				}
+			}
+		})
+	}
+}
+
+func TestThemeIsRenderedOnTheRoot(t *testing.T) {
+	t.Parallel()
+	snapshots, _ := keepFixtures(t)
+	for _, tc := range []struct {
+		theme  page.Theme
+		root   string
+		active string
+	}{
+		{page.ThemeAuto, `<html lang="en">`, "Auto"},
+		{page.ThemeLight, `<html lang="en" data-theme="light">`, "Light"},
+		{page.ThemeDark, `<html lang="en" data-theme="dark">`, "Dark"},
+	} {
+		body := render(t, func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp, tc.theme) })
+		if !strings.Contains(body, tc.root) {
+			t.Fatalf("theme %q root\n%s", tc.theme, body)
+		}
+		if !strings.Contains(body, `<a class="theme-option active" href="/theme?next=%2Fnodes&amp;set=`+strings.ToLower(tc.active)+`" aria-current="true">`+tc.active+`</a>`) {
+			t.Fatalf("theme %q active\n%s", tc.theme, body)
+		}
+	}
+}
+
+func TestParseTheme(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]page.Theme{
+		"light": page.ThemeLight,
+		"dark":  page.ThemeDark,
+		"auto":  page.ThemeAuto,
+		"":      page.ThemeAuto,
+		"Dark":  page.ThemeAuto,
+		"\"><x": page.ThemeAuto,
+	} {
+		if got := page.ParseTheme(value); got != want {
+			t.Fatalf("ParseTheme(%q) = %q", value, got)
+		}
+	}
 }
