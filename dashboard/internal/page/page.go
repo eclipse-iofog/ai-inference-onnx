@@ -30,11 +30,45 @@ const (
 // Connection is whether the dashboard is receiving snapshots.
 type Connection int
 
+// Theme is the color theme a page is rendered in.
+// ThemeAuto follows the light or dark setting of the browser.
+type Theme string
+
+const (
+	// ThemeAuto follows the browser setting.
+	ThemeAuto Theme = ""
+	// ThemeLight always renders the light theme.
+	ThemeLight Theme = "light"
+	// ThemeDark always renders the dark theme.
+	ThemeDark Theme = "dark"
+)
+
+// ParseTheme returns the theme named by value.
+// "light" and "dark" select that theme. Any other value is ThemeAuto.
+func ParseTheme(value string) Theme {
+	switch Theme(value) {
+	case ThemeLight:
+		return ThemeLight
+	case ThemeDark:
+		return ThemeDark
+	default:
+		return ThemeAuto
+	}
+}
+
 type shellData struct {
 	Title        string
 	NodesActive  bool
 	ModelsActive bool
 	Notice       string
+	Theme        Theme
+	Themes       []themeOption
+}
+
+type themeOption struct {
+	Label  string
+	Href   string
+	Active bool
 }
 
 type nodesPage struct {
@@ -153,7 +187,7 @@ type modelBlock struct {
 
 // Nodes writes the nodes view.
 // One card lists the live engines on that node.
-func Nodes(w io.Writer, snapshots *store.Store, conn Connection) error {
+func Nodes(w io.Writer, snapshots *store.Store, conn Connection, theme Theme) error {
 	groups := snapshots.Nodes()
 	page := nodesPage{
 		shellData: shellData{
@@ -177,12 +211,13 @@ func Nodes(w io.Writer, snapshots *store.Store, conn Connection) error {
 		}
 		page.Nodes = append(page.Nodes, card)
 	}
+	page.setTheme(theme, "/nodes")
 	return write(w, "nodes", page)
 }
 
 // Models writes the models view.
 // One model name is one row. Rate and latency use the last 15 minutes on each engine.
-func Models(w io.Writer, snapshots *store.Store, conn Connection) error {
+func Models(w io.Writer, snapshots *store.Store, conn Connection, theme Theme) error {
 	rows := snapshots.Models()
 	engines := snapshots.Engines()
 	byID := make(map[string]store.Engine, len(engines))
@@ -226,20 +261,21 @@ func Models(w io.Writer, snapshots *store.Store, conn Connection) error {
 		}
 		page.Rows = append(page.Rows, item)
 	}
+	page.setTheme(theme, "/models")
 	return write(w, "models", page)
 }
 
 // Engine writes the engine view for serverID.
 // The title is the microservice name when it is set, otherwise the server id.
 // A stale id says the engine is stale. An id that was never kept says the engine is unknown.
-func Engine(w io.Writer, snapshots *store.Store, serverID string, conn Connection) error {
-	return EngineModel(w, snapshots, serverID, "", conn)
+func Engine(w io.Writer, snapshots *store.Store, serverID string, conn Connection, theme Theme) error {
+	return EngineModel(w, snapshots, serverID, "", conn, theme)
 }
 
 // EngineModel writes the engine view for serverID.
 // model limits the graphs and the model cards to that model name.
 // An empty model name selects every model on the engine.
-func EngineModel(w io.Writer, snapshots *store.Store, serverID, model string, conn Connection) error {
+func EngineModel(w io.Writer, snapshots *store.Store, serverID, model string, conn Connection, theme Theme) error {
 	eng, status := snapshots.Lookup(serverID)
 	page := enginePage{shellData: shellData{Notice: noticeText(conn)}}
 	switch status {
@@ -254,7 +290,27 @@ func EngineModel(w io.Writer, snapshots *store.Store, serverID, model string, co
 		page.Title = "This engine is unknown."
 		page.Kind = kindUnknown
 	}
+	back := "/engines/" + url.PathEscape(serverID)
+	if model != "" {
+		back += "?model=" + url.QueryEscape(model)
+	}
+	page.setTheme(theme, back)
 	return write(w, "engine", page)
+}
+
+// setTheme records the theme and the theme links.
+// Each link sets the theme and returns to back, the path of the current page.
+func (s *shellData) setTheme(theme Theme, back string) {
+	s.Theme = theme
+	s.Themes = []themeOption{
+		{Label: "Light", Href: themeHref("light", back), Active: theme == ThemeLight},
+		{Label: "Dark", Href: themeHref("dark", back), Active: theme == ThemeDark},
+		{Label: "Auto", Href: themeHref("auto", back), Active: theme == ThemeAuto},
+	}
+}
+
+func themeHref(set, back string) string {
+	return "/theme?" + url.Values{"set": {set}, "next": {back}}.Encode()
 }
 
 func noticeText(conn Connection) string {
