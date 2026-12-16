@@ -995,14 +995,14 @@
     "tools": {
       "components": [
         {
-          "name": "inference-licensegen",
+          "name": "license-gen",
           "type": "application",
-          "version": "1"
+          "version": "1.0.0"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:4ca46b87-fcdf-5fa7-af14-56ff61e3cb4b",
+  "serialNumber": "urn:uuid:f637ac8b-b27e-5ded-9666-04c925a981c2",
   "specVersion": "1.6",
   "version": 1
 }

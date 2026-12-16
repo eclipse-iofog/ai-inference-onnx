@@ -1,12 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/Datasance/license-gen/sbom"
 )
 
 func main() {
@@ -29,15 +29,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	// go mod download records zip sums for every module in the build list,
-	// including modules the engine and the dashboard do not import. Those sums
-	// are not part of the SBOM output, and committing them makes the vulnerability
-	// scanner report the modules.
-	sums := snapshotSums(repo)
 	comps, subject, err := buildInventory(repo)
-	if rerr := restoreSums(repo, sums); rerr != nil && err == nil {
-		err = rerr
-	}
 	if err != nil {
 		fail(err)
 	}
@@ -65,59 +57,7 @@ func main() {
 }
 
 func rootDocuments(subject Component, comps []Component) (map[string][]byte, error) {
-	// The vulnerability scanner matches every package URL in the JSON files and does not read CycloneDX scope.
-	// SBOM.md and the license notices keep the full inventory.
-	published := publishedComponents(comps)
-	cdx, err := renderCDX(subject, published)
-	if err != nil {
-		return nil, err
-	}
-	spdx, err := renderSPDX(subject, published)
-	if err != nil {
-		return nil, err
-	}
-	return map[string][]byte{
-		"SBOM.md":              renderSBOM(subject, comps),
-		"LICENSE-3RD-PARTY.md": renderNotices(comps),
-		"sbom.cdx.json":        cdx,
-		"sbom.spdx.json":       spdx,
-	}, nil
-}
-
-// publishedComponents is the inventory written to sbom.cdx.json and sbom.spdx.json.
-// Excluded modules are not compiled into a shipped binary. A component with no
-// version of its own matches upstream advisories by package name.
-func publishedComponents(comps []Component) []Component {
-	out := make([]Component, 0, len(comps))
-	for _, c := range comps {
-		if c.Scope == scopeExcluded || c.Version == "" {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-func snapshotSums(repo string) map[string][]byte {
-	out := map[string][]byte{}
-	for _, rel := range []string{"go.sum", filepath.Join("dashboard", "go.sum")} {
-		body, err := os.ReadFile(filepath.Join(repo, rel))
-		if err != nil {
-			continue
-		}
-		out[rel] = body
-	}
-	return out
-}
-
-func restoreSums(repo string, before map[string][]byte) error {
-	var err error
-	for rel, body := range before {
-		if werr := os.WriteFile(filepath.Join(repo, rel), body, 0o644); werr != nil && err == nil {
-			err = werr
-		}
-	}
-	return err
+	return sbom.RootDocuments(onnxDoc(subject, comps))
 }
 
 func writeRelease(repo string, comps []Component, kind, variant, arch, version, stage, outDir string) error {
@@ -149,11 +89,11 @@ func writeRelease(repo string, comps []Component, kind, variant, arch, version, 
 	if err != nil {
 		return err
 	}
-	cdx, err := renderCDX(subject, selected)
+	cdx, err := sbom.RenderCDX(onnxDoc(subject, selected))
 	if err != nil {
 		return err
 	}
-	spdx, err := renderSPDX(subject, selected)
+	spdx, err := sbom.RenderSPDX(onnxDoc(subject, selected))
 	if err != nil {
 		return err
 	}
@@ -172,57 +112,9 @@ func writeRelease(repo string, comps []Component, kind, variant, arch, version, 
 	return nil
 }
 
-func writeFiles(dir string, files map[string][]byte) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+func writeFiles(dir string, files map[string][]byte) error { return sbom.WriteFiles(dir, files) }
 
-func checkFiles(dir string, files map[string][]byte) error {
-	var mismatched []string
-	for _, name := range []string{"SBOM.md", "LICENSE-3RD-PARTY.md", "sbom.cdx.json", "sbom.spdx.json"} {
-		have, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		want := files[name]
-		if !bytes.Equal(have, want) {
-			mismatched = append(mismatched, fmt.Sprintf("%s\n%s", name, firstDiff(have, want)))
-		}
-	}
-	if len(mismatched) == 0 {
-		return nil
-	}
-	return fmt.Errorf("generated SBOM documents are stale; run make sbom\n%s", strings.Join(mismatched, "\n"))
-}
-
-func firstDiff(have, want []byte) string {
-	h := bytes.Split(have, []byte("\n"))
-	w := bytes.Split(want, []byte("\n"))
-	n := len(h)
-	if len(w) < n {
-		n = len(w)
-	}
-	for i := 0; i < n; i++ {
-		if !bytes.Equal(h[i], w[i]) {
-			return fmt.Sprintf("line %d\n committed: %s\n generated: %s", i+1, trunc(h[i]), trunc(w[i]))
-		}
-	}
-	return fmt.Sprintf("length committed %d generated %d", len(have), len(want))
-}
-
-func trunc(b []byte) string {
-	if len(b) > 200 {
-		b = b[:200]
-	}
-	return string(b)
-}
+func checkFiles(dir string, files map[string][]byte) error { return sbom.CheckFiles(dir, files) }
 
 func fail(err error) {
 	fmt.Fprintf(os.Stderr, "licensegen: %v\n", err)
