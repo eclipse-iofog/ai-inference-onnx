@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Toolchain:** The engine is built with Go 1.27.5, which fixes GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in the standard library.
+- **Dependencies:** `golang.org/x/net` is v0.64.0, which fixes GO-2026-7051 and GO-2026-7052. `github.com/klauspost/compress` is v1.20.2, which fixes GO-2026-6865. `golang.org/x/crypto`, `golang.org/x/sys` and `golang.org/x/text` move to v0.60.0, v0.50.0 and v0.44.0 because `golang.org/x/net` v0.64.0 requires them.
 
 ### Changed
 
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Toolchain:** The dashboard is built with Go 1.27.5, which fixes GO-2026-7051 and GO-2026-7052 in the standard library.
+- **Dependencies:** `github.com/klauspost/compress` is v1.20.2, which fixes GO-2026-6865. `golang.org/x/crypto` and `golang.org/x/sys` move to v0.60.0 and v0.50.0 to match the engine.
 
 ### Changed
 
