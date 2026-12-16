@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [dashboard/v0.1.1]
 
+### Added
+
+- **Theme choice:** The side navigation has **Light**, **Dark** and **Auto** theme links. `GET /theme?set=light|dark|auto&next=<path>` stores the choice in a `theme` cookie and returns to the page, so the choice stays across the 10-second refresh. **Auto** removes the cookie and follows the browser setting. The redirect only goes to a path on the dashboard. The pages still load no scripts.
+
 ### Security
 
 - **Toolchain:** The dashboard is built with Go 1.27.5, which fixes GO-2026-7051 and GO-2026-7052 in the standard library.
@@ -28,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Images:** The `golang:1.27.5-trixie` build image digest is refreshed.
-- **Pages:** The pages use a light theme, or a dark navy theme when the browser or operating system prefers dark, with a side navigation, cards, tables and status badges. Loading is blue and stale is amber. Text uses the Geist font when the browser has it and the system font otherwise. Charts use five series colors as solid lines, then the same colors as dashed lines, and the eleventh and later models share grey. The pages still load no scripts, fonts or images.
+- **Pages:** The pages use a light theme, or a dark navy theme when the browser or operating system prefers dark and no theme is chosen, with a side navigation, cards, tables and status badges. Loading is blue and stale is amber. Text uses the Geist font when the browser has it and the system font otherwise. Charts use five series colors as solid lines, then the same colors as dashed lines, and the eleventh and later models share grey. The pages still load no scripts, fonts or images.
 
 ## [v0.1.0]
 
