@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Images:** The `golang:1.27.5-trixie` build image and the distroless `cc-debian13:nonroot` digests are refreshed.
 - **Quality gate:** golangci-lint is v2.16.0, govulncheck is v1.11.0 and gosec is v2.30.0. The earlier pins cannot load Go 1.27 code.
+- **SBOM tooling:** `licensegen` is now a thin program on the shared license-gen v1.0.0 library (`github.com/Datasance/license-gen`). It keeps its own collectors for the runtime images and the `-release` mode. `SBOM.md` and `LICENSE-3RD-PARTY.md` are unchanged. In `sbom.cdx.json` and `sbom.spdx.json` only the tool name and version and the document IDs change.
 
 ## [dashboard/Unreleased]
 

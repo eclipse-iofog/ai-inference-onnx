@@ -192,13 +192,6 @@ func TestReadmeLicenseFallback(t *testing.T) {
 	}
 }
 
-func TestFenceLicense(t *testing.T) {
-	got := fenceLicense("## COPYING ##\n```\nMPL\n```\n")
-	if !strings.HasPrefix(got, "````\n") || !strings.HasSuffix(got, "\n````\n") {
-		t.Fatalf("fence: %q", got)
-	}
-}
-
 func names(comps []Component) string {
 	var b strings.Builder
 	for _, c := range comps {

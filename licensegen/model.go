@@ -1,21 +1,21 @@
 package main
 
-import "strings"
+import "github.com/Datasance/license-gen/sbom"
 
 const (
-	scopeRequired = "required"
-	scopeOptional = "optional"
-	scopeExcluded = "excluded"
+	scopeRequired = sbom.ScopeRequired
+	scopeOptional = sbom.ScopeOptional
+	scopeExcluded = sbom.ScopeExcluded
 
-	relDepends  = "depends"
-	relContains = "contains"
-	relTest     = "test"
-	relExcluded = "excluded"
+	relDepends  = sbom.RelDepends
+	relContains = sbom.RelContains
+	relTest     = sbom.RelTest
+	relExcluded = sbom.RelExcluded
 
 	subjectEngine  = "engine"
 	subjectRuntime = "runtime"
 
-	propClosures      = "inference:closures"
+	propPrefix        = "inference:"
 	propArch          = "inference:arch"
 	propVariant       = "inference:variant"
 	propCommit        = "inference:commit"
@@ -30,47 +30,20 @@ const (
 	imageRuntime      = "runtime"
 )
 
-// Component is one SBOM entry. Ref is the CycloneDX bom-ref and must be unique.
-type Component struct {
-	Ref         string
-	Type        string
-	Name        string
-	Version     string
-	PURL        string
-	Scope       string
-	License     string
-	LicenseText string
-	Closures    []string
-	Hashes      []Hash
-	Props       []Prop
-	Note        string
-	Relation    string
-}
+type (
+	Component = sbom.Component
+	Hash      = sbom.Hash
+	Prop      = sbom.Prop
+)
 
-type Hash struct {
-	Alg     string
-	Content string
-}
+func prop(name, value string) Prop { return sbom.P(name, value) }
 
-type Prop struct {
-	Name  string
-	Value string
-}
+func sortComponents(comps []Component) { sbom.Sort(comps) }
 
-func (c Component) spdxID() string {
-	var b strings.Builder
-	b.WriteString("SPDXRef-")
-	for _, r := range c.Ref {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
-}
+func detectLicense(text string) string { return sbom.DetectLicense(text) }
 
-func prop(name, value string) Prop {
-	return Prop{Name: name, Value: value}
-}
+func readLicenseText(dir string) (string, error) { return sbom.ReadLicenseText(dir) }
+
+func normalizeNewlines(s string) string { return sbom.NormalizeNewlines(s) }
+
+func uniqueStrings(in []string) []string { return sbom.UniqueStrings(in) }

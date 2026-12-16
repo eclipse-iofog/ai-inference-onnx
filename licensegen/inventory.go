@@ -1,11 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
+
+	"github.com/Datasance/license-gen/gomod"
 )
 
 func buildInventory(repo string) ([]Component, Component, error) {
@@ -17,7 +16,10 @@ func buildInventory(repo string) ([]Component, Component, error) {
 	if err != nil {
 		return nil, Component{}, err
 	}
-	sets, err := moduleSets(repo)
+	mods, err := gomod.Collect(repo, []gomod.Set{
+		{Required: productClosures()[:1], Tests: testClosures()[:1]},
+		{Dir: "dashboard", Required: productClosures()[1:], Tests: testClosures()[1:]},
+	}, gomod.Options{PropPrefix: propPrefix, Skip: []string{engineModule, dashboardModule}})
 	if err != nil {
 		return nil, Component{}, err
 	}
@@ -46,27 +48,11 @@ func buildInventory(repo string) ([]Component, Component, error) {
 		order = append(order, c.Ref)
 	}
 
-	for _, set := range sets {
-		for importPath, mod := range set.mods {
-			comp, err := moduleComponent(mod)
-			if err != nil {
-				return nil, Component{}, err
-			}
-			switch {
-			case len(set.required[importPath]) > 0:
-				comp.Scope = scopeRequired
-				comp.Relation = relDepends
-				comp.Closures = uniqueStrings(set.required[importPath])
-			case len(set.tested[importPath]) > 0:
-				comp.Scope = scopeOptional
-				comp.Relation = relTest
-				comp.Closures = uniqueStrings(set.tested[importPath])
-			default:
-				comp.Scope = scopeExcluded
-				comp.Relation = relExcluded
-			}
-			add(comp)
+	for _, comp := range mods {
+		if comp.Name == ortGoModule {
+			comp.Note = "Go binding. The shared library is the ONNX Runtime component, loaded at run time."
 		}
+		add(comp)
 	}
 	runtimes, err := runtimeComponents(repo, pins)
 	if err != nil {
@@ -107,63 +93,13 @@ func buildInventory(repo string) ([]Component, Component, error) {
 	return comps, subject, nil
 }
 
-type moduleSet struct {
-	mods     map[string]resolvedMod
-	required map[string][]string
-	tested   map[string][]string
-}
-
-func moduleSets(repo string) ([]moduleSet, error) {
-	var out []moduleSet
-	for _, rel := range []string{"", "dashboard"} {
-		dir := repo
-		if rel != "" {
-			dir = filepath.Join(repo, rel)
-		}
-		if err := ensureModules(dir); err != nil {
-			return nil, err
-		}
-		mods, err := listModules(dir)
-		if err != nil {
-			return nil, err
-		}
-		required := map[string][]string{}
-		for _, spec := range productClosures() {
-			if spec.Dir != rel {
-				continue
-			}
-			paths, err := modulePaths(dir, spec)
-			if err != nil {
-				return nil, err
-			}
-			for path := range paths {
-				if mainModule(path) {
-					continue
-				}
-				required[path] = append(required[path], spec.Name)
-			}
-		}
-		tested := map[string][]string{}
-		for _, spec := range testClosures() {
-			if spec.Dir != rel {
-				continue
-			}
-			paths, err := modulePaths(dir, spec)
-			if err != nil {
-				return nil, err
-			}
-			for path := range paths {
-				if mainModule(path) || len(required[path]) > 0 {
-					continue
-				}
-				tested[path] = append(tested[path], spec.Name)
-			}
-		}
-		out = append(out, moduleSet{mods: mods, required: required, tested: tested})
+func readNotice(repo, name string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(repo, "licensegen/notice", name))
+	if err != nil {
+		return "", err
 	}
-	return out, nil
+	return normalizeNewlines(string(raw)), nil
 }
-
 func scopeRank(scope string) int {
 	switch scope {
 	case scopeRequired:
@@ -172,56 +108,5 @@ func scopeRank(scope string) int {
 		return 1
 	default:
 		return 0
-	}
-}
-
-func moduleComponent(mod resolvedMod) (Component, error) {
-	text, err := readLicenseText(mod.Dir)
-	if err != nil {
-		return Component{}, fmt.Errorf("license files in %s: %w", mod.Path, err)
-	}
-	license := "NOASSERTION"
-	if strings.TrimSpace(text) != "" {
-		license = detectLicense(text)
-	}
-	ref := golangPURL(mod.Path, mod.Version)
-	c := Component{
-		Ref:         ref,
-		Type:        "library",
-		Name:        mod.Path,
-		Version:     mod.Version,
-		PURL:        ref,
-		License:     license,
-		LicenseText: text,
-	}
-	if mod.ImportPath != mod.Path {
-		c.Props = append(c.Props, prop(propImportPath, mod.ImportPath))
-	}
-	if mod.Path == ortGoModule {
-		c.Note = "Go binding. The shared library is the ONNX Runtime component, loaded at run time."
-	}
-	return c, nil
-}
-
-func readNotice(repo, name string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(repo, "licensegen/notice", name))
-	if err != nil {
-		return "", err
-	}
-	return normalizeNewlines(string(raw)), nil
-}
-
-func sortComponents(comps []Component) {
-	sort.Slice(comps, func(i, j int) bool {
-		return comps[i].Ref < comps[j].Ref
-	})
-	for i := range comps {
-		comps[i].Closures = uniqueStrings(comps[i].Closures)
-		sort.Slice(comps[i].Props, func(a, b int) bool {
-			if comps[i].Props[a].Name == comps[i].Props[b].Name {
-				return comps[i].Props[a].Value < comps[i].Props[b].Value
-			}
-			return comps[i].Props[a].Name < comps[i].Props[b].Name
-		})
 	}
 }
