@@ -1,6 +1,6 @@
 module github.com/eclipse-iofog/ai-inference-onnx/dashboard
 
-go 1.26.11
+go 1.27.5
 
 require (
 	github.com/nats-io/jwt/v2 v2.8.2

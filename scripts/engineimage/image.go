@@ -38,7 +38,7 @@ func resolveImage(root string) (string, error) {
 	switch mode {
 	case "source":
 		note("building the CPU runtime from source for %s\n", platform)
-		if err := dockerBuild(root, []string{
+		err = dockerBuild(root, []string{
 			"buildx", "build",
 			"-f", "build/onnxruntime/Dockerfile.cpu",
 			"--target", "runtime",
@@ -46,7 +46,8 @@ func resolveImage(root string) (string, error) {
 			"--load",
 			"-t", runtimeTag,
 			".",
-		}); err != nil {
+		})
+		if err != nil {
 			return "", err
 		}
 		ref = runtimeTag
@@ -55,7 +56,7 @@ func resolveImage(root string) (string, error) {
 	default:
 		return "", fmt.Errorf("runtime choice %q", mode)
 	}
-	if err := dockerBuild(root, []string{
+	err = dockerBuild(root, []string{
 		"buildx", "build",
 		"-f", "build/Dockerfile.cpu",
 		"--target", "final-ubi",
@@ -64,7 +65,8 @@ func resolveImage(root string) (string, error) {
 		"--load",
 		"-t", engineTag,
 		".",
-	}); err != nil {
+	})
+	if err != nil {
 		return "", err
 	}
 	return engineTag, nil
