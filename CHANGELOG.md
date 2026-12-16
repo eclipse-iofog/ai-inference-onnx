@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.1.1]
 
 ### Security
 
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quality gate:** golangci-lint is v2.16.0, govulncheck is v1.11.0 and gosec is v2.30.0. The earlier pins cannot load Go 1.27 code.
 - **SBOM tooling:** `licensegen` is now a thin program on the shared license-gen v1.0.0 library (`github.com/Datasance/license-gen`). It keeps its own collectors for the runtime images and the `-release` mode. `SBOM.md` and `LICENSE-3RD-PARTY.md` are unchanged. In `sbom.cdx.json` and `sbom.spdx.json` only the tool name and version and the document IDs change.
 
-## [dashboard/Unreleased]
+## [dashboard/v0.1.1]
 
 ### Security
 
@@ -42,8 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The dashboard image is built with Go 1.26.11. The UBI 9.8 minimal and micro digests are refreshed.
-
-### Changed
 
 ## [v0.1.0-rc.5]
 
