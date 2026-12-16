@@ -1,8 +1,18 @@
+---
+title: Bind a model from Edgelet
+description: Deploy the engine and the dashboard as one application, with a model, a knowledge item, NATS user rules and a cache volume.
+audience: operator
+---
+
+<!-- docs-lint-disable-file N1: the YAML API version comes from the CLI build; the page names both values. -->
+
 # Bind a model from Edgelet
 
 This page is the application you deploy after the local path works. The engine does not register itself with the Controller. Replace `agent.name` and `namespace` with the agent and the namespace you deploy to. The model `wafer-defect` and the knowledge item `wafer-labels` are already on that agent. This file binds them. It does not contain a secret. The platform injects the NATS URL and the credentials file when `natsAccess` is true.
 
 The image on this page is the CPU tag. A device image uses the same container fields, with `supplementalGroups` filled from [Choose an image and pass a device](devices.md). The copy-paste file, without this commentary, is [Catalog](../reference/catalog.md).
+
+The `apiVersion` is the one your CLI build expects. The examples use `datasance.com/v3`. An Eclipse ioFog build expects `iofog.org/v3`.
 
 ## NATS rules
 
@@ -13,7 +23,7 @@ apiVersion: datasance.com/v3
 kind: NatsUserRule
 metadata:
   name: engine-user
-  namespace: my-ecn
+  namespace: my-cluster
 spec:
   pubAllow:
     - "inference.metrics.engines.>"
@@ -25,7 +35,7 @@ apiVersion: datasance.com/v3
 kind: NatsUserRule
 metadata:
   name: dashboard-user
-  namespace: my-ecn
+  namespace: my-cluster
 spec:
   subAllow:
     - "inference.metrics.engines.>"
@@ -42,7 +52,7 @@ apiVersion: datasance.com/v3
 kind: Application
 metadata:
   name: inference
-  namespace: my-ecn
+  namespace: my-cluster
 spec:
   natsConfig:
     natsAccess: true
@@ -52,9 +62,9 @@ spec:
         name: edge-01
       images:
         registry: remote
-        amd64: ghcr.io/eclipse-iofog/ai-inference-onnx:0.1.0-ort1.31.0-cpu
-        arm64: ghcr.io/eclipse-iofog/ai-inference-onnx:0.1.0-ort1.31.0-cpu
-        riscv64: ghcr.io/eclipse-iofog/ai-inference-onnx:0.1.0-ort1.31.0-cpu
+        amd64: ghcr.io/eclipse-iofog/ai-inference-onnx:{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-cpu
+        arm64: ghcr.io/eclipse-iofog/ai-inference-onnx:{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-cpu
+        riscv64: ghcr.io/eclipse-iofog/ai-inference-onnx:{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-cpu
       models:
         bindPath: /models
         permissions: ro
@@ -103,8 +113,8 @@ spec:
         name: edge-01
       images:
         registry: remote
-        amd64: ghcr.io/eclipse-iofog/ai-inference-dashboard:0.1.0
-        arm64: ghcr.io/eclipse-iofog/ai-inference-dashboard:0.1.0
+        amd64: ghcr.io/eclipse-iofog/ai-inference-dashboard:{{ONNX_DASHBOARD_VERSION}}
+        arm64: ghcr.io/eclipse-iofog/ai-inference-dashboard:{{ONNX_DASHBOARD_VERSION}}
       container:
         runAsUser: "10001"
         runAsGroup: "10001"
@@ -117,7 +127,7 @@ spec:
         natsRule: dashboard-user
 ```
 
-A datasance image uses `ghcr.io/datasance/ai-inference-onnx` and `ghcr.io/datasance/ai-inference-dashboard` with the same tags. Image tags are in [Images](../reference/images.md).
+Every registry that publishes the engine uses the same tags. The image names per registry and the tags are in [Images](../reference/images.md).
 
 After the application is running, `GET /v2/health/live` is 200 from the node. `GET /v2/health/ready` is 200 when `wafer-defect` is `READY`. Protected calls need the Edgelet token from [Choose authentication and TLS](auth-tls.md). Callers on another node do not use that token. They publish on NATS.
 

@@ -72,7 +72,12 @@ func seriesClass(palette, name string, i int) string {
 			return "rate-other"
 		}
 	}
-	return "model-" + strconv.Itoa(i%8)
+	// The first five series are solid lines, the next five are dashed lines in the same colors,
+	// and the eleventh and later series share the neutral "other" color.
+	if i < 10 {
+		return "model-" + strconv.Itoa(i)
+	}
+	return "model-other"
 }
 
 func drawChart(item chart) string {

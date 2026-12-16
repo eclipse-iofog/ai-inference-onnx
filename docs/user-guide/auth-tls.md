@@ -1,3 +1,9 @@
+---
+title: Choose authentication and TLS
+description: Pick the disabled, static or edgelet authentication mode, scope the API group, and present a TLS certificate on REST and gRPC.
+audience: operator
+---
+
 # Choose authentication and TLS
 
 `AUTH_MODE` is required. If neither the environment nor `/etc/inference/config.yaml` sets it, the process exits. The mode applies to REST and gRPC. It does not apply to NATS. NATS account and user rules authenticate that connection. The permission table and the token claims are in [Authentication](../reference/auth.md). The certificate keys are in [Configuration](../reference/configuration.md).
@@ -31,7 +37,7 @@ docker run --rm --read-only --tmpfs /tmp \
   -p 8000:8000 -p 8001:8001 -p 8002:8002 \
   -v "$PWD/models:/models:ro" \
   -v engine-cache:/var/cache/inference \
-  ghcr.io/eclipse-iofog/ai-inference-onnx:0.1.0-ort1.31.0-cpu
+  ghcr.io/eclipse-iofog/ai-inference-onnx:{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-cpu
 ```
 
 ```bash

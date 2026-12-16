@@ -1,3 +1,9 @@
+---
+title: Write config.pbtxt
+description: Use an optional config.pbtxt to select the ONNX file, the served versions and the batch cap for one model.
+audience: operator
+---
+
 # Write config.pbtxt
 
 An optional `config.pbtxt` sits in the model directory, beside the ONNX file or beside the version directories. It does not sit inside a version directory. With no file, the ONNX file is chosen as in [Choose the ONNX file](choose-onnx-file.md), a batchable model has batch cap 1, and the version policy is latest of 1. The signature still comes from the `.onnx` file. Input and output blocks in this file are unused, and the model still loads.

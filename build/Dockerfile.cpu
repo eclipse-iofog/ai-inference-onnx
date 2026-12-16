@@ -16,11 +16,11 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         tar \
         gzip \
     && case "$TARGETARCH" in \
-         amd64) go_sum=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;; \
-         arm64) go_sum=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;; \
+         amd64) go_sum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;; \
+         arm64) go_sum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;; \
          *) echo "no Go archive for ${TARGETARCH}" >&2; exit 1 ;; \
        esac \
-    && curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go1.26.11.linux-${TARGETARCH}.tar.gz" \
+    && curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go1.27.5.linux-${TARGETARCH}.tar.gz" \
     && echo "${go_sum}  /tmp/go.tgz" | sha256sum -c - \
     && rm -rf /usr/local/go \
     && tar -C /usr/local -xzf /tmp/go.tgz \
@@ -45,7 +45,7 @@ RUN set -eu; \
       exit 1; \
     fi
 
-FROM --platform=$BUILDPLATFORM golang:1.26.11-trixie@sha256:cff05dd6b81c901f2e8249eb6f91c69a60451d0f12c26bfef08e476a85b32d4d AS engine-cross
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS engine-cross
 
 ARG TARGETARCH
 RUN apt-get update \
@@ -287,8 +287,8 @@ ENDSCRIPT
 FROM engine-cross AS staging-cross
 
 ARG TARGETARCH
-COPY --from=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2 /etc/passwd /tmp/distroless/passwd
-COPY --from=gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2 /etc/group /tmp/distroless/group
+COPY --from=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd /etc/passwd /tmp/distroless/passwd
+COPY --from=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd /etc/group /tmp/distroless/group
 COPY --from=onnxruntime /lib/ /staging/opt/onnxruntime/lib/
 COPY --from=onnxruntime /licenses/ /staging/licenses/
 
@@ -392,7 +392,7 @@ WORKDIR /home/inference
 EXPOSE 8000 8001 8002
 ENTRYPOINT ["/usr/local/bin/inference"]
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2 AS final-distroless
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS final-distroless
 
 COPY --from=staging-cross /staging/ /
 

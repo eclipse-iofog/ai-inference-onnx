@@ -1,3 +1,9 @@
+---
+title: Operate the engine
+description: Trace a failed call or a model that stays UNAVAILABLE from the JSON log to the model index, and pin the release you run.
+audience: operator
+---
+
 # Operate the engine
 
 Use this page when a call fails or a model never becomes `READY`. The log is one JSON object per line on stdout. After settings load, every line includes `service` (`inference`) and `server_id`. The message is the event name. The detail is in attributes. A failure is an `error` attribute. The level table is in [Configuration](../reference/configuration.md).
@@ -67,8 +73,8 @@ On a signal the log says `stopping`, then `stopped` when shutdown finishes. The 
 | Swap the Edgelet public key | The `edgelet.jwk` file | No. The process loads the new key |
 | Keep a TensorRT engine across restart | The volume at `/var/cache/inference` | The volume has to be read-write and writable by uid `10001` |
 | Add a GPU group | `supplementalGroups` with the host ids from `getent group render` | Yes, the container is recreated |
-| Pin the release | The image tag `0.1.0-ort1.31.0-<variant>` | There is no `latest` tag |
+| Pin the release | The image tag `{{ONNX_VERSION}}-ort{{ONNX_RUNTIME_VERSION}}-<variant>` | There is no `latest` tag |
 
 `INTRA_OP_THREADS` and `INTER_OP_THREADS` default to 1. Raise them when a CPU image should use more cores. They do not add a second execution slot. `QUEUE_CAPACITY` defaults to 8 waiting requests per version. A full queue is 503 for the caller that did not fit. Replicas do not share a queue. The NATS queue group spreads requests across processes. Each process batches only what it receives.
 
-You have now walked the path from an empty container to a node. The [reference](../reference/) is the lookup for the keys, the subjects, the metric names, and the image tags.
+You have now walked the path from an empty container to a node. The reference pages are the lookup for the keys, the subjects, the metric names, and the image tags. Start from [Engine configuration reference](../reference/configuration.md).

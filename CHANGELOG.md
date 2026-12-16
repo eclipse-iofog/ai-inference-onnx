@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **Toolchain:** The engine is built with Go 1.27.5, which fixes GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in the standard library.
+- **Dependencies:** `golang.org/x/net` is v0.64.0, which fixes GO-2026-7051 and GO-2026-7052. `github.com/klauspost/compress` is v1.20.2, which fixes GO-2026-6865. `golang.org/x/crypto`, `golang.org/x/sys` and `golang.org/x/text` move to v0.60.0, v0.50.0 and v0.44.0 because `golang.org/x/net` v0.64.0 requires them.
+
+### Changed
+
+- **Images:** The `golang:1.27.5-trixie` build image and the distroless `cc-debian13:nonroot` digests are refreshed.
+- **Quality gate:** golangci-lint is v2.16.0, govulncheck is v1.11.0 and gosec is v2.30.0. The earlier pins cannot load Go 1.27 code.
+- **SBOM tooling:** `licensegen` is now a thin program on the shared license-gen v1.0.0 library (`github.com/Datasance/license-gen`). It keeps its own collectors for the runtime images and the `-release` mode. `SBOM.md` and `LICENSE-3RD-PARTY.md` are unchanged. In `sbom.cdx.json` and `sbom.spdx.json` only the tool name and version and the document IDs change.
+
+## [dashboard/Unreleased]
+
+### Security
+
+- **Toolchain:** The dashboard is built with Go 1.27.5, which fixes GO-2026-7051 and GO-2026-7052 in the standard library.
+- **Dependencies:** `github.com/klauspost/compress` is v1.20.2, which fixes GO-2026-6865. `golang.org/x/crypto` and `golang.org/x/sys` move to v0.60.0 and v0.50.0 to match the engine.
+
+### Changed
+
+- **Images:** The `golang:1.27.5-trixie` build image digest is refreshed.
+- **Pages:** The pages use a light theme, or a dark navy theme when the browser or operating system prefers dark, with a side navigation, cards, tables and status badges. Loading is blue and stale is amber. Text uses the Geist font when the browser has it and the system font otherwise. Charts use five series colors as solid lines, then the same colors as dashed lines, and the eleventh and later models share grey. The pages still load no scripts, fonts or images.
+
 ## [v0.1.0]
 
 ### Changed

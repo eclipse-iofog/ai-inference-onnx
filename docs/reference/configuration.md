@@ -1,4 +1,10 @@
-# Configuration
+---
+title: Engine configuration reference
+description: Every engine setting as a YAML key and an environment variable, with defaults, the listen ports, TLS, the NATS CA and logging.
+audience: operator
+---
+
+# Engine configuration reference
 
 The engine reads `/etc/inference/config.yaml`. `CONFIG_PATH` selects another path. A missing file is normal. Environment variables are a complete configuration. The environment overrides the file, and the file overrides the built-in default.
 
@@ -61,7 +67,7 @@ The message is the event name. The detail is in attributes. A failure is an `err
 | `error` | A step the process attempted and could not finish. The message is `configuration`, `authentication`, `listen`, `runtime`, `models`, `watch`, `serve`, `stop`, `nats`, or `infer` when a run did not finish. |
 | `debug` | `infer` for a call that finished, and `batch` for a run. Timing is `duration_us` on infer, and `queue_wait_us` and `run_us` on a batch. |
 
-`start` records the engine version, the auth mode, the API group, the three ports, whether TLS is on, the model and knowledge paths, the queue capacity, the payload limit, the thread counts, the batch delay, the metrics interval, and whether NATS is enabled. It does not record the static token, a NATS URL, a credentials path, or a certificate path. NATS stays off when that field is false, and the process does not dial.
+`start` records the engine version, the auth mode, the API group, the three ports, and whether TLS is on. It also records the model and knowledge paths, the queue capacity, the payload limit, the thread counts, the batch delay, the metrics interval, and whether NATS is enabled. It does not record the static token, a NATS URL, a credentials path, or a certificate path. NATS stays off when that field is false, and the process does not dial.
 
 `infer` is one record for HTTP, gRPC, and NATS. It names `transport`, the model, the version, the caller request id, the HTTP status, and `duration_us`. gRPC also names `grpc_code`. A failure adds `error` and `error_kind`. An id longer than 256 bytes is cut. Success stays at debug.
 

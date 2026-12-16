@@ -10,10 +10,10 @@ endif
 export PATH := $(GOBIN):$(PATH)
 
 # Pinned quality tools.
-GOLANGCI_LINT_VERSION ?= v2.12.2
+GOLANGCI_LINT_VERSION ?= v2.16.0
 GOLANGCI_LINT         := $(GOBIN)/golangci-lint
-GOVULNCHECK_VERSION   ?= v1.1.4
-GOSEC_VERSION         ?= v2.29.0
+GOVULNCHECK_VERSION   ?= v1.11.0
+GOSEC_VERSION         ?= v2.30.0
 
 .DEFAULT_GOAL := help
 

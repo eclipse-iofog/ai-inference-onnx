@@ -802,7 +802,8 @@ func TestSecondModelNameAndStates(t *testing.T) {
 	if strings.Index(models, "surface") > strings.Index(models, "wafer-defect") {
 		t.Fatal("row order")
 	}
-	if strings.Count(models, "wafer-defect") != 1 || strings.Count(models, "surface") != 1 {
+	rows := models[strings.Index(models, "</style>"):]
+	if strings.Count(rows, "wafer-defect") != 1 || strings.Count(rows, "surface") != 1 {
 		t.Fatal("names")
 	}
 	if !strings.Contains(models, `<span class="unknown">unknown</span>`) || strings.Contains(models, "0.050 ms") || strings.Contains(models, "0.150 ms") {
@@ -1009,27 +1010,30 @@ func render(t *testing.T, write func(io.Writer) error) string {
 func assertShell(t *testing.T, body string) {
 	t.Helper()
 	for _, token := range []string{
-		"--page: #111827;",
-		"--card: #ffffff;",
-		"--card-border: #374151;",
-		"--card-radius: 16px;",
-		"--text: #f3f4f6;",
-		"--muted: #9ca3af;",
-		"--nav: #d1d5db;",
-		"--nav-hover: #1f2937;",
-		"--nav-active: #374151;",
-		"--nav-active-text: #ffffff;",
-		"--rule: #6b7280;",
-		"--ready: #16A34A;",
-		"--loading: #FBBF24;",
-		"--unavailable: #DC2626;",
-		"--stale: #7A3BFF;",
-		"--unknown: #9CA3AF;",
+		"--ds-bg: #FFFFFF;",
+		"--ds-bg-subtle: #F6F7F8;",
+		"--ds-border: #D8DBDF;",
+		"--ds-text: #001426;",
+		"--ds-text-muted: #6B7078;",
+		"--ds-link: #006764;",
+		"--ds-selected-bg: #EDFAF9;",
+		"--ds-success: #006C2F;",
+		"--ds-error: #C92928;",
+		"--ds-radius-lg: 12px;",
+		"--ready: var(--ds-success);",
+		"--loading: var(--ds-info);",
+		"--unavailable: var(--ds-error);",
+		"--stale: var(--ds-warning);",
+		"--unknown: var(--ds-text-muted);",
+		"--chart-1: #1E5E8D;",
+		"--chart-other: #A0A5AC;",
+		"@media (prefers-color-scheme: dark)",
+		"--ds-bg: #001426;",
+		"--chart-1: #6EABDD;",
 		`http-equiv="refresh"`,
 		`content="10"`,
-		"rgba(255, 255, 255, 0.05)",
-		"rgba(55, 65, 81, 0.5)",
-		`font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;`,
+		`--ds-font-sans: "Geist", system-ui, sans-serif;`,
+		"font-family: var(--ds-font-sans);",
 		"a.nav:hover",
 		"a.nav.active",
 		"font-weight: 600",

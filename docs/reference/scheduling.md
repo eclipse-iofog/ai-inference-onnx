@@ -1,4 +1,10 @@
-# Scheduling
+---
+title: Scheduling reference
+description: The per-model queue, batch cap, batch delay, thread counts and payload limit, and how each one changes a request.
+audience: operator
+---
+
+# Scheduling reference
 
 Each selected model version has one queue and one execution slot. The slot runs one batch at a time. The queue holds the requests waiting for that slot. The batch inside the slot is not counted in the queue. Replicas do not share a queue. The worked explanation is in [How a request is scheduled](../user-guide/schedule.md).
 
@@ -15,7 +21,14 @@ Each selected model version has one queue and one execution slot. The slot runs 
 
 A model is batchable when every input and every output has a dynamic leading dimension. Metadata shows that dimension as `-1`. The client sends a concrete leading length.
 
-Two waiting requests share a batch when the model is batchable, the cap is greater than 0, the input names and datatypes match, every dimension after the leading dimension is equal, and the sum of the leading lengths fits in the cap. The server stacks them on axis 0 in arrival order.
+Two waiting requests share a batch when all of these hold:
+
+- The model is batchable and the cap is greater than 0.
+- The input names and datatypes match.
+- Every dimension after the leading dimension is equal.
+- The sum of the leading lengths fits in the cap.
+
+The server stacks them on axis 0 in arrival order.
 
 A delay of 0 runs the formed batch immediately. A full batch runs immediately. A batch that cannot grow, because the next request does not fit, runs immediately. A delay above 0 waits from the oldest request in the batch until the batch is full or the delay elapses.
 

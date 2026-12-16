@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -77,7 +78,7 @@ func TestEncodeBinaryOutputs(t *testing.T) {
 		t.Fatal("response is not marked binary")
 	}
 	header := enc.Body[:enc.HeaderLength]
-	if !bytes.Equal(enc.Body[enc.HeaderLength:], append(append([]byte{}, c...), d...)) {
+	if !bytes.Equal(enc.Body[enc.HeaderLength:], slices.Concat(c, d)) {
 		t.Fatalf("suffix %v", enc.Body[enc.HeaderLength:])
 	}
 	type decodedOutput struct {

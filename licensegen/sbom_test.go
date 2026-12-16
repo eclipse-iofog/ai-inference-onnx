@@ -12,7 +12,7 @@ func TestParsePins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pins.ORTVersion != "1.31.0" || pins.Go != "1.26.11" {
+	if pins.ORTVersion != "1.31.0" || pins.Go != "1.27.5" {
 		t.Fatalf("version pins: ort %s go %s", pins.ORTVersion, pins.Go)
 	}
 	if pins.ORTCommit != "402979ac1bef89dcd55add41eaa7277c407599eb" {
@@ -189,13 +189,6 @@ func TestReadmeLicenseFallback(t *testing.T) {
 	}
 	if detectLicense(got) != "MIT" {
 		t.Fatalf("readme license: %q", detectLicense(got))
-	}
-}
-
-func TestFenceLicense(t *testing.T) {
-	got := fenceLicense("## COPYING ##\n```\nMPL\n```\n")
-	if !strings.HasPrefix(got, "````\n") || !strings.HasSuffix(got, "\n````\n") {
-		t.Fatalf("fence: %q", got)
 	}
 }
 

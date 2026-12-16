@@ -1,3 +1,9 @@
+---
+title: Read a reload
+description: Which file changes schedule a model load, and how to tell a file change from a load that did not happen.
+audience: operator
+---
+
 # Read a reload
 
 The platform replaces files on disk. The engine does not accept a load or unload call. Replacing the chosen ONNX file, its `.onnx.data` sibling, the `config.pbtxt`, or the `knowledge` name file schedules a load of that model.

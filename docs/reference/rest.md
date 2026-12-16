@@ -1,4 +1,10 @@
-# REST
+---
+title: REST API reference
+description: The Open Inference Protocol calls on the REST port. Health, server and model metadata, the model index and infer.
+audience: developer
+---
+
+# REST API reference
 
 REST listens on port 8000. With [TLS](configuration.md) off, which is the default, the listener is plain HTTP. When TLS is on, it presents the certificate named in the configuration. Health stays open in every [authentication](auth.md) mode. Every other call on this port uses the mode you set.
 
@@ -39,7 +45,7 @@ Model metadata, model ready, and infer also accept `/versions/{version}`. Omit t
 
 States are `READY`, `LOADING`, and `UNAVAILABLE`. `reason` is set when the state is not `READY`. There is no `UNLOADING` state.
 
-Server metadata `name` is the [server id](configuration.md). `version` is the engine version linked into the image, or `dev` when the binary was built without one. The extensions are `binary_tensor_data`, `model_repository`, `parameters`, and `schedule_policy`, then `execution_providers:` and `ort_version:`. `execution_providers:` lists the providers this process appended, in that order, separated by commas. A CPU image is `execution_providers:CPUExecutionProvider`. A TensorRT image is `execution_providers:TensorrtExecutionProvider,CUDAExecutionProvider`. `ort_version:` is the ONNX Runtime version of the loaded library, for example `ort_version:1.31.0`. Both values are empty after the colon when that library did not load. gRPC and NATS return the same extensions. It does not advertise unloading dependents. Load and unload are not available, because the platform places and replaces the files.
+Server metadata `name` is the [server id](configuration.md). `version` is the engine version linked into the image, or `dev` when the binary was built without one. The extensions are `binary_tensor_data`, `model_repository`, `parameters`, and `schedule_policy`, then `execution_providers:` and `ort_version:`. `execution_providers:` lists the providers this process appended, in that order, separated by commas. A CPU image is `execution_providers:CPUExecutionProvider`. A TensorRT image is `execution_providers:TensorrtExecutionProvider,CUDAExecutionProvider`. `ort_version:` is the ONNX Runtime version of the loaded library, for example `ort_version:{{ONNX_RUNTIME_VERSION}}`. Both values are empty after the colon when that library did not load. gRPC and NATS return the same extensions. It does not advertise unloading dependents. Load and unload are not available, because the platform places and replaces the files.
 
 ## Infer
 
@@ -65,7 +71,7 @@ The response carries `model_version` `"1"` and output `C`:
 
 `binary_data_output: true` returns outputs as bytes after the JSON. `binary_data` on one output overrides that output. A binary response sets `Content-Type` to `application/octet-stream` and `Inference-Header-Content-Length` to the JSON length. `INT64`, `UINT64`, `FP16`, and `BF16` outputs are binary even when the flag is absent. The datatype table is in [Tensors](tensors.md).
 
-`sequence_id`, `sequence_start`, and `sequence_end` are 400. There is no sequence batcher, and ignoring those keys would run a sequence request as a stateless one. `timeout` is an integer in microseconds. `0` means the queue does not expire the request. A non-zero timeout that elapses while the request is still waiting is 504. The queue and the batch rules are in [Scheduling](scheduling.md). Any other parameter key is accepted and ignored, and it is not echoed.
+`sequence_id`, `sequence_start`, and `sequence_end` are 400. There is no sequence batcher. Ignoring those keys would run a sequence request as a stateless one. `timeout` is an integer in microseconds. `0` means the queue does not expire the request. A non-zero timeout that elapses while the request is still waiting is 504. The queue and the batch rules are in [Scheduling](scheduling.md). Any other parameter key is accepted and ignored, and it is not echoed.
 
 A model that is `LOADING`, or a full queue, is 503. An unknown model or version is 404. A model that is `UNAVAILABLE` is 400.
 
