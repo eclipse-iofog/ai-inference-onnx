@@ -12,7 +12,7 @@ audience: operator
 [![Release](https://github.com/eclipse-iofog/ai-inference-onnx/actions/workflows/release.yml/badge.svg)](https://github.com/eclipse-iofog/ai-inference-onnx/actions/workflows/release.yml)
 [![govulncheck](https://github.com/eclipse-iofog/ai-inference-onnx/actions/workflows/govulncheck.yml/badge.svg)](https://github.com/eclipse-iofog/ai-inference-onnx/actions/workflows/govulncheck.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/eclipse-iofog/ai-inference-onnx/badge)](https://securityscorecards.dev/viewer/?uri=github.com/eclipse-iofog/ai-inference-onnx)
-[![Go](https://img.shields.io/badge/Go-1.26.11-blue.svg)](https://go.dev/)
+[![Go](https://img.shields.io/badge/Go-1.27.5-blue.svg)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-EPL--2.0-blue.svg)](LICENSE)
 
 [![Engine (Eclipse)](https://img.shields.io/badge/ghcr.io-eclipse--iofog%2Fai--inference--onnx-2496ED?style=flat&logo=docker&logoColor=white)](https://ghcr.io/eclipse-iofog/ai-inference-onnx)
@@ -42,7 +42,7 @@ audience: operator
 
 **ONNX inference server for an edge node.** One process loads a model repository and serves it with the [KServe Open Inference Protocol](https://github.com/kserve/open-inference-protocol) on REST, gRPC, and NATS. A second process, the dashboard, reads metrics and does not run inference. The engine does not register itself with the Controller. The same engine image runs under `docker run`, `podman run`, and an Edgelet catalog.
 
-Language is Go 1.26.11. License is [EPL-2.0](LICENSE).
+Language is Go 1.27.5. License is [EPL-2.0](LICENSE).
 
 Read [the user guide](docs/user-guide/README.md) from the first page to the last. It starts with what the process is, runs the container, reads a signature, then covers batching, the three transports, authentication, a device, and the Edgelet catalog. The reference pages are the lookup for a key, a subject, a metric name, or an image tag. Start from [Engine configuration reference](docs/reference/configuration.md) or [Engine and dashboard images](docs/reference/images.md).
 

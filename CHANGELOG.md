@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **Toolchain:** The engine is built with Go 1.27.5, which fixes GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in the standard library.
+
+### Changed
+
+- **Images:** The `golang:1.27.5-trixie` build image and the distroless `cc-debian13:nonroot` digests are refreshed.
+- **Quality gate:** golangci-lint is v2.16.0, govulncheck is v1.11.0 and gosec is v2.30.0. The earlier pins cannot load Go 1.27 code.
+
+## [dashboard/Unreleased]
+
+### Security
+
+- **Toolchain:** The dashboard is built with Go 1.27.5, which fixes GO-2026-7051 and GO-2026-7052 in the standard library.
+
+### Changed
+
+- **Images:** The `golang:1.27.5-trixie` build image digest is refreshed.
+
 ## [v0.1.0]
 
 ### Changed
