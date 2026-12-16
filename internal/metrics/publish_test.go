@@ -106,7 +106,7 @@ func TestPublisherDropsAFailedPublish(t *testing.T) {
 
 	reg.Record(ran("add", "1", Request{Success: true, BatchSize: 1}))
 	h.ticks <- time.Now()
-	waitGauge(t, reg, "add", "1", 1)
+	waitAttempts(t, h, 1)
 	if h.sent.Load() != 0 {
 		t.Fatalf("failed publish was delivered %d times", h.sent.Load())
 	}
@@ -200,6 +200,7 @@ type harness struct {
 	connected  atomic.Bool
 	ready      atomic.Bool
 	fail       atomic.Bool
+	attempts   atomic.Int32
 	sent       atomic.Int32
 	modelCalls atomic.Int32
 	models     atomic.Value
@@ -233,6 +234,7 @@ func (h *harness) start() {
 			return h.connected.Load()
 		},
 		Publish: func(subject string, body []byte) error {
+			h.attempts.Add(1)
 			if h.fail.Load() {
 				return errors.New("publish failed")
 			}
@@ -285,6 +287,19 @@ func decodeDoc(t *testing.T, body []byte) snapshotDoc {
 		t.Fatalf("decode %s: %v", body, err)
 	}
 	return doc
+}
+
+// waitAttempts waits until the publisher has called Publish at least want times.
+func waitAttempts(t *testing.T, h *harness, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.attempts.Load() >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("publish attempts %d, want %d", h.attempts.Load(), want)
 }
 
 func waitGauge(t *testing.T, reg *Registry, model, version string, want float64) {
