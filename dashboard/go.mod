@@ -3,10 +3,10 @@ module github.com/eclipse-iofog/ai-inference-onnx/dashboard
 go 1.27.5
 
 require (
-	github.com/nats-io/jwt/v2 v2.8.2
+	github.com/nats-io/jwt/v2 v2.9.1
 	github.com/nats-io/nats-server/v2 v2.15.1
 	github.com/nats-io/nats.go v1.54.0
-	github.com/nats-io/nkeys v0.4.16
+	github.com/nats-io/nkeys v0.5.1
 )
 
 require (
