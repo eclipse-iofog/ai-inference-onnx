@@ -997,12 +997,12 @@
         {
           "name": "license-gen",
           "type": "application",
-          "version": "1.0.0"
+          "version": "1.0.2"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:f637ac8b-b27e-5ded-9666-04c925a981c2",
+  "serialNumber": "urn:uuid:a70074d1-07db-50fe-b8b1-312d928c1c97",
   "specVersion": "1.6",
   "version": 1
 }
