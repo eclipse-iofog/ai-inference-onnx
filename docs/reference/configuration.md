@@ -96,6 +96,12 @@ Without all three, the system trust store applies. A CA file replaces the system
 
 The URL decides whether TLS is required. With `tls://`, the client accepts only TLS. With `nats://`, it uses TLS when the server requires it, and connects without TLS otherwise. It then does not read the CA file. When one URL in a list is `tls://`, all of them require TLS. A missing CA file on a TLS connection retries and does not exit. This file is the CA for the NATS client. It is separate from the certificate REST and gRPC present.
 
+## Telemetry
+
+The engine sends no usage data. ONNX Runtime has its own telemetry, which sends data about the system, the models and the runs to Microsoft, and is on by default in the library. The engine turns it off by setting `ORT_DISABLE_TELEMETRY` to `1` before the library starts. Set `ORT_DISABLE_TELEMETRY` to `0` to turn it on. An empty value counts as unset. To keep it off, leave the variable unset, or use `1`, `true`, `yes`, `on` or `y`. Any other value turns it on. The [ONNX Runtime privacy page](https://github.com/microsoft/onnxruntime/blob/v1.31.0/docs/Privacy.md) describes the telemetry.
+
+Versions up to v0.2.0-rc.2 do not set it. Set `ORT_DISABLE_TELEMETRY` to `1` there.
+
 ## Logging
 
 One JSON logger writes to stdout. `logLevel` is `debug`, `info`, `warn`, or `error`. After settings load, every line includes `service` (`inference`) and `server_id`.

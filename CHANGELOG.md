@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0-rc.3]
+
+### Changed
+
+- **Telemetry:** The engine turns off the telemetry of ONNX Runtime, which is on by default in the library. Earlier versions connect to `mobile.events.data.microsoft.com` after the start and send usage data to Microsoft. In those versions, set `ORT_DISABLE_TELEMETRY` to `1`. To turn the telemetry on, set it to `0`.
+- **Images:** The image builds try a download again when it fails, so one dropped connection does not stop a release.
+
 ## [v0.2.0-rc.2]
 
 This version has the changes of v0.2.0-rc.1. No engine image was published for v0.2.0-rc.1.
