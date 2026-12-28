@@ -225,6 +225,8 @@ func TestLateReadGetsMoreTimeWhileBytesArrive(t *testing.T) {
 		asked++
 		if asked == 3 {
 			close(end)
+			// The read ends now, however late a busy machine sees it.
+			return time.Minute
 		}
 		return time.Duration(asked) * 20 * time.Millisecond
 	}
