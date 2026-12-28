@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -83,7 +84,7 @@ func (v *versionSession) warm() error {
 	infos := make([]ort.TensorInfo, 0, len(v.inputs)+len(v.outputs))
 	infos = append(infos, v.inputs...)
 	infos = append(infos, v.outputs...)
-	if !warmupAllowed(infos) {
+	if !warmupAllowed(infos) || hasText(v.inputs) {
 		return nil
 	}
 	inputs := make(map[string]*ort.Tensor, len(v.inputs))
@@ -109,6 +110,26 @@ func (v *versionSession) warm() error {
 		opened = append(opened, tensor)
 	}
 	v.warmed = true
+	return nil
+}
+
+// hasText reports a text input. A model may refuse an empty text, so there is no safe value to warm it up with.
+func hasText(infos []ort.TensorInfo) bool {
+	return slices.ContainsFunc(infos, func(info ort.TensorInfo) bool { return info.ElementType == ort.ElementString })
+}
+
+// checkElements reports an input or output that no request or response can carry.
+func (v *versionSession) checkElements() error {
+	for _, info := range v.inputs {
+		if wireDatatype(info.ElementType) == "" {
+			return fmt.Errorf("input %q has an element type that the engine does not support", info.Name)
+		}
+	}
+	for _, info := range v.outputs {
+		if wireDatatype(info.ElementType) == "" {
+			return fmt.Errorf("output %q has an element type that the engine does not support", info.Name)
+		}
+	}
 	return nil
 }
 
@@ -177,6 +198,13 @@ func bindInputs(pool *Pool, want []ort.TensorInfo, inputs []Input) (map[string]*
 }
 
 func inputTensor(pool *Pool, info ort.TensorInfo, in Input) (*ort.Tensor, Buffer, error) {
+	if info.ElementType == ort.ElementString {
+		tensor, err := textTensor(in)
+		if err != nil {
+			return nil, Buffer{}, fmt.Errorf("input %q: %w", info.Name, err)
+		}
+		return tensor, Buffer{Data: in.Data}, nil
+	}
 	size, ok := numericSize(info.ElementType)
 	if !ok {
 		return nil, Buffer{}, fmt.Errorf("input %q element type %d is not numeric", info.Name, info.ElementType)
@@ -209,6 +237,65 @@ func inputTensor(pool *Pool, info ort.TensorInfo, in Input) (*ort.Tensor, Buffer
 		return nil, Buffer{}, fmt.Errorf("input %q: %w", info.Name, err)
 	}
 	return tensor, buf, nil
+}
+
+// textLengthSize is the size of the little-endian length before each element of a text tensor on the wire.
+const textLengthSize = 4
+
+// textTensor builds a text tensor from length-prefixed elements.
+func textTensor(in Input) (*ort.Tensor, error) {
+	count, err := elementCount(in.Shape)
+	if err != nil {
+		return nil, err
+	}
+	if count > len(in.Data)/textLengthSize {
+		return nil, fmt.Errorf("text data is too short for %d elements", count)
+	}
+	text := string(in.Data)
+	values := make([]string, count)
+	offset := 0
+	for i := range values {
+		if len(text)-offset < textLengthSize {
+			return nil, errors.New("text element length is cut short")
+		}
+		size := uint64(binary.LittleEndian.Uint32(in.Data[offset:]))
+		offset += textLengthSize
+		if size > uint64(len(text)-offset) { // #nosec G115 -- offset never passes len(text), so the difference is not negative
+			return nil, errors.New("text element length overruns the data")
+		}
+		end := offset + int(size) // #nosec G115 -- size is at most the bytes left in text
+		values[i] = text[offset:end]
+		offset = end
+	}
+	if offset != len(text) {
+		return nil, errors.New("text data has bytes past its elements")
+	}
+	return ort.NewStringTensor(in.Shape, values)
+}
+
+// textBytes copies a text tensor into one buffer, each element after its length.
+func textBytes(pool *Pool, tensor *ort.Tensor) (Buffer, error) {
+	values, err := tensor.Strings()
+	if err != nil || len(values) == 0 {
+		return Buffer{}, err
+	}
+	size := 0
+	for _, value := range values {
+		if uint64(len(value)) > math.MaxUint32 {
+			return Buffer{}, errors.New("text element is too long")
+		}
+		size += textLengthSize + len(value)
+	}
+	buf, err := pool.Get(size, nil)
+	if err != nil {
+		return Buffer{}, err
+	}
+	out := buf.Data[:0]
+	for _, value := range values {
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(value))) // #nosec G115 -- length is checked against MaxUint32 above
+		out = append(out, value...)
+	}
+	return buf, nil
 }
 
 func bufferFor(pool *Pool, raw []byte, size int) (Buffer, error) {
@@ -246,6 +333,16 @@ func copyOutputs(pool *Pool, outputs map[string]*ort.Tensor) ([]Output, error) {
 			putOutputs(pool, result)
 			return nil, fmt.Errorf("output %q has no tensor", name)
 		}
+		datatype := wireDatatype(tensor.ElementType())
+		if tensor.ElementType() == ort.ElementString {
+			buf, err := textBytes(pool, tensor)
+			if err != nil {
+				putOutputs(pool, result)
+				return nil, fmt.Errorf("output %q: %w", name, err)
+			}
+			result = append(result, Output{Name: name, Datatype: datatype, Shape: tensor.Shape(), Buffer: buf})
+			continue
+		}
 		raw, err := tensor.Bytes()
 		if err != nil {
 			putOutputs(pool, result)
@@ -253,7 +350,7 @@ func copyOutputs(pool *Pool, outputs map[string]*ort.Tensor) ([]Output, error) {
 		}
 		shape := tensor.Shape()
 		if len(raw) == 0 {
-			result = append(result, Output{Name: name, Shape: shape})
+			result = append(result, Output{Name: name, Datatype: datatype, Shape: shape})
 			continue
 		}
 		// Pass no existing slice. The tensor view is invalid once the tensor is closed.
@@ -263,7 +360,7 @@ func copyOutputs(pool *Pool, outputs map[string]*ort.Tensor) ([]Output, error) {
 			return nil, err
 		}
 		copy(buf.Data, raw)
-		result = append(result, Output{Name: name, Shape: shape, Buffer: buf})
+		result = append(result, Output{Name: name, Datatype: datatype, Shape: shape, Buffer: buf})
 	}
 	return result, nil
 }
@@ -291,7 +388,7 @@ func numericSize(elem ort.ElementType) (int, bool) {
 	switch elem {
 	case ort.ElementBool, ort.ElementUint8, ort.ElementInt8:
 		return 1, true
-	case ort.ElementUint16, ort.ElementInt16:
+	case ort.ElementUint16, ort.ElementInt16, ort.ElementFloat16, ort.ElementBFloat16:
 		return 2, true
 	case ort.ElementFloat32, ort.ElementInt32, ort.ElementUint32:
 		return 4, true
@@ -340,6 +437,8 @@ func newNumericTensor(elem ort.ElementType, shape []int64, raw []byte) (*ort.Ten
 		return ort.NewTensor[uint64](shape, asSlice[uint64](raw))
 	case ort.ElementBool:
 		return ort.NewTensor[bool](shape, asSlice[bool](raw))
+	case ort.ElementFloat16, ort.ElementBFloat16:
+		return ort.NewRawTensor(elem, shape, raw)
 	default:
 		return nil, fmt.Errorf("element type %d is not a numeric tensor", elem)
 	}

@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/session"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/testmodel"
 )
 
 func TestInferAddModel(t *testing.T) {
@@ -53,9 +55,18 @@ func TestInferAddModel(t *testing.T) {
 	got := request(t, client, "inference.v2.models.add.infer", nil, []byte(`{"inputs":[{"name":"A","shape":[2,3],"datatype":"FP32","data":[1,2]}]}`))
 	wantStatus(t, got, 400)
 	got.errorText(t)
+
+	texts := loadModel(t, "text", testmodel.Identity(testmodel.String, 1, 2))
+	url = startServer(t, 0)
+	serve(t, url, Config{Catalog: texts, Runner: texts, Ready: texts.ready, MaxPayloadBytes: 32 << 20})
+	got = request(t, connect(t, url), "inference.v2.models.text.infer", nil, []byte(`{"inputs":[{"name":"x","shape":[1,2],"datatype":"BYTES","data":["one",""]}]}`))
+	wantStatus(t, got, 200)
+	if !strings.Contains(string(got.body), `"data":["one",""]`) {
+		t.Fatalf("text %s", got.body)
+	}
 }
 
-// addModels serves a temp copy of the committed add model through one queue per version.
+// addModels serves a temp copy of one model through one queue per version.
 type addModels struct {
 	repo *session.Repository
 	pool *session.Pool
@@ -66,16 +77,21 @@ type addModels struct {
 
 func loadAddModel(t *testing.T) *addModels {
 	t.Helper()
-	root := t.TempDir()
 	src := filepath.Join("..", "..", "testdata", "models", "add", "model.onnx")
 	data, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.MkdirAll(filepath.Join(root, "add"), 0o755); err != nil {
+	return loadModel(t, "add", data)
+}
+
+func loadModel(t *testing.T, name string, data []byte) *addModels {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(root, "add", "model.onnx"), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, name, "model.onnx"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := session.NewPool(32 << 20)
@@ -192,7 +208,7 @@ func (m *addModels) slot(name, version string) batch.Slot {
 		}
 		tensors := make([]batch.Tensor, len(outputs))
 		for i, out := range outputs {
-			tensors[i] = batch.Tensor{Name: out.Name, Shape: out.Shape, Data: out.Buffer.Data}
+			tensors[i] = batch.Tensor{Name: out.Name, Datatype: batch.Datatype(out.Datatype), Shape: out.Shape, Data: out.Buffer.Data}
 		}
 		return tensors, func() {
 			for _, out := range outputs {

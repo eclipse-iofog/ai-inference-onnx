@@ -42,7 +42,7 @@ func TestInferValuesAndRawContents(t *testing.T) {
 func TestInferRejections(t *testing.T) {
 	t.Parallel()
 	runner := &spyRunner{reply: threesReply()}
-	client := startInfer(t, []batch.Directory{addDirectory(), halfDirectory()}, runner, 1<<20, nil)
+	client := startInfer(t, []batch.Directory{addDirectory(), halfDirectory(), textDirectory()}, runner, 1<<20, nil)
 
 	for _, version := range []string{"2", "latest", "01"} {
 		_, err := client.ModelInfer(callCtx(t), addRequest(version, "x", false))
@@ -70,6 +70,17 @@ func TestInferRejections(t *testing.T) {
 		}},
 	})
 	assertStatus(t, err, codes.InvalidArgument, `FP16 input "h" must be sent as raw contents`)
+
+	_, err = client.ModelInfer(callCtx(t), &openinference.ModelInferRequest{
+		ModelName: "text",
+		Inputs: []*openinference.ModelInferRequest_InferInputTensor{{
+			Name:     "s",
+			Datatype: "BYTES",
+			Shape:    []int64{1},
+			Contents: &openinference.InferTensorContents{BytesContents: [][]byte{{'a', 0}}},
+		}},
+	})
+	assertStatus(t, err, codes.InvalidArgument, "a BYTES element has a zero byte, which the model runtime cannot read")
 
 	sequenced := addRequest("", "x", false)
 	sequenced.Parameters = map[string]*openinference.InferParameter{
@@ -411,6 +422,15 @@ func halfDirectory() batch.Directory {
 				Outputs: []batch.TensorSpec{{Name: "h", Datatype: batch.TypeFP16, Shape: []int64{2}}},
 			},
 		}},
+	}
+}
+
+func textDirectory() batch.Directory {
+	spec := []batch.TensorSpec{{Name: "s", Datatype: batch.TypeBytes, Shape: []int64{1}}}
+	return batch.Directory{
+		Name:     "text",
+		State:    batch.StateReady,
+		Versions: []batch.ModelVersion{{Version: "1", Signature: batch.Signature{Inputs: spec, Outputs: spec}}},
 	}
 }
 

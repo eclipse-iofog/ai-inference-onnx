@@ -187,6 +187,8 @@ type Input struct {
 type Output struct {
 	// Name is the model output name.
 	Name string
+	// Datatype is the wire datatype.
+	Datatype string
 	// Shape is the concrete shape returned by the run.
 	Shape []int64
 	// Buffer is a copy of the runtime output. Release returns it to the pool.

@@ -8,7 +8,7 @@ audience: developer
 
 The wire datatypes and the binary layout. The worked requests are in [Send a binary tensor](../user-guide/binary-tensor.md).
 
-Binary layout is little-endian, row-major, with no stride. `BOOL` is one byte, `0` or `1`. `BYTES` is a 4-byte little-endian length, then that many bytes, repeated once per element. A `BYTES` element longer than 2^32−1 is rejected.
+Binary layout is little-endian, row-major, with no stride. `BOOL` is one byte, `0` or `1`. `BYTES` is a 4-byte little-endian length, then that many bytes, repeated once per element.
 
 | Datatype | Element size | JSON input | JSON output |
 |---|---|---|---|
@@ -28,6 +28,10 @@ Binary layout is little-endian, row-major, with no stride. `BOOL` is one byte, `
 | `BYTES` | Length-prefixed | JSON strings | JSON strings, or binary when requested |
 
 A number that does not fit the declared type is 400. An `INT64` or `UINT64` outside the exact JSON range is 400, `integer is not exact in JSON; send it as binary data`. gRPC `int64Contents` and `uint64Contents` carry the full integer.
+
+`BYTES` is the type of a text input or output, an ONNX `string` tensor. The `BYTES` inputs of one request may have at most 1,048,576 elements together. An element may not contain a zero byte. Both are 400. Any other byte is accepted and reaches the model unchanged when it is sent as binary or on gRPC. A JSON output holds valid UTF-8 only, and other bytes become `U+FFFD`. Ask for binary output to get the exact bytes.
+
+A model with an input or output of any other type, such as a sequence or a map, is `UNAVAILABLE`. The reason names that input or output.
 
 `data` may be a flat array or nested arrays that match `shape`. The element count equals the product of the shape. An input has `data` or `parameters.binary_data_size`, not both and not neither.
 

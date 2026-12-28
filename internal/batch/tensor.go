@@ -1,12 +1,17 @@
 package batch
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 )
 
 // bytesLengthSize is the size of the little-endian length before each BYTES element.
 const bytesLengthSize = 4
+
+// maxTextElements is the most elements all BYTES inputs of one request, or of one stacked run, may hold together.
+// The model runtime needs about 90 bytes for each input element beside its text, so many short elements would take far more memory than the request.
+const maxTextElements = 1 << 20
 
 // Tensor is one decoded tensor.
 type Tensor struct {
@@ -116,6 +121,48 @@ func checkBytesData(count int64, data []byte) error {
 		return invalidf("BYTES data has %d elements and the shape needs %d", seen, count)
 	}
 	return nil
+}
+
+// CheckInput is CheckData for an input.
+// ONNX Runtime ends a text at a zero byte, so an element with one is refused.
+func CheckInput(d Datatype, shape []int64, data []byte) error {
+	if d != TypeBytes {
+		return CheckData(d, shape, data)
+	}
+	if err := CheckData(d, shape, data); err != nil {
+		return err
+	}
+	for len(data) > 0 {
+		end := bytesLengthSize + int(binary.LittleEndian.Uint32(data)) // #nosec G115 -- CheckData accepted the length, so it is at most len(data)
+		if bytes.IndexByte(data[bytesLengthSize:end], 0) >= 0 {
+			return invalidf("a BYTES element has a zero byte, which the model runtime cannot read")
+		}
+		data = data[end:]
+	}
+	return nil
+}
+
+// CheckTextElements reports a request whose BYTES inputs have too many elements together.
+// CheckInput has already accepted each input.
+func CheckTextElements(inputs []Tensor) error {
+	if count := textElements(inputs); count > maxTextElements {
+		return invalidf("the BYTES inputs have %d elements and the limit is %d", count, maxTextElements)
+	}
+	return nil
+}
+
+// textElements counts the elements of all BYTES inputs. Each takes at least 4 bytes of data, so the sum cannot overflow.
+func textElements(inputs []Tensor) int64 {
+	var total int64
+	for _, in := range inputs {
+		if in.Datatype != TypeBytes {
+			continue
+		}
+		if count, err := ElementCount(in.Shape); err == nil {
+			total += count
+		}
+	}
+	return total
 }
 
 // checkShape reports whether a client shape fits spec.

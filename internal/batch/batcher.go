@@ -408,7 +408,7 @@ func (b *Batcher) runAlone(w *waiter) {
 }
 
 // runStacked concatenates the callers on axis 0 into pool buffers, runs once, and splits the outputs back.
-// It reports false, without calling the slot, when the pool cannot hold the stacked inputs.
+// It reports false, without calling the slot, when the pool cannot hold the stacked inputs or they have too many texts.
 func (b *Batcher) runStacked(live []*waiter) bool {
 	inputs, buffers, ok := b.stack(live)
 	if !ok {
@@ -418,9 +418,7 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 	start := b.cfg.Clock.Now()
 	outputs, release, err := b.cfg.Slot(ctx, inputs)
 	stop()
-	for _, buf := range buffers {
-		b.cfg.Pool.Put(buf)
-	}
+	b.putAll(buffers)
 	b.logRun(start, live, err)
 	var responses []*Reply
 	if err == nil {
@@ -454,9 +452,13 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 
 func (b *Batcher) stack(live []*waiter) ([]Tensor, [][]byte, bool) {
 	head := live[0]
-	var rows int64
+	var rows, texts int64
 	for _, w := range live {
 		rows += w.rows
+		texts += textElements(w.inputs)
+	}
+	if texts > maxTextElements {
+		return nil, nil, false
 	}
 	inputs := make([]Tensor, len(head.inputs))
 	buffers := make([][]byte, 0, len(head.inputs))
@@ -469,9 +471,7 @@ func (b *Batcher) stack(live []*waiter) ([]Tensor, [][]byte, bool) {
 		if size > 0 {
 			buf, err := b.cfg.Pool.Get(size)
 			if err != nil {
-				for _, got := range buffers {
-					b.cfg.Pool.Put(got)
-				}
+				b.putAll(buffers)
 				return nil, nil, false
 			}
 			buffers = append(buffers, buf)
@@ -485,6 +485,12 @@ func (b *Batcher) stack(live []*waiter) ([]Tensor, [][]byte, bool) {
 		inputs[i] = Tensor{Name: in.Name, Datatype: in.Datatype, Shape: shape, Data: data}
 	}
 	return inputs, buffers, true
+}
+
+func (b *Batcher) putAll(buffers [][]byte) {
+	for _, buf := range buffers {
+		b.cfg.Pool.Put(buf)
+	}
 }
 
 // split gives each caller its own rows of every output, copied into pool buffers.

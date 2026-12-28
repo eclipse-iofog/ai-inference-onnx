@@ -212,7 +212,7 @@ func decodeInputs(sig batch.Signature, req *openinference.ModelInferRequest, pay
 			return nil, payloadError()
 		}
 		total += int64(len(data))
-		if err = batch.CheckData(d, shape, data); err != nil {
+		if err = batch.CheckInput(d, shape, data); err != nil {
 			return nil, err
 		}
 		out[pos] = batch.Tensor{Name: spec.Name, Datatype: d, Shape: shape, Data: data}
@@ -221,6 +221,9 @@ func decodeInputs(sig batch.Signature, req *openinference.ModelInferRequest, pay
 		if !ok {
 			return nil, &batch.InvalidError{Reason: fmt.Sprintf("missing input %q", sig.Inputs[i].Name)}
 		}
+	}
+	if err := batch.CheckTextElements(out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

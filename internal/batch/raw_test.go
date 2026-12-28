@@ -104,6 +104,8 @@ func TestDecodeRawBytes(t *testing.T) {
 	}
 	_, err = DecodeRaw(oneInput(TypeBytes, 1), append(bytesElements("a"), bytesElements("b")...))
 	wantInvalid(t, err, "has 2 elements and the shape needs 1")
+	_, err = DecodeRaw(sig, bytesElements("a\x00"))
+	wantInvalid(t, err, "zero byte")
 }
 
 func TestDecodeRawRejects(t *testing.T) {
