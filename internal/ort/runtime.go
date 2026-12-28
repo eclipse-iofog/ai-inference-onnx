@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/microsoft/onnxruntime/go/onnxruntime"
@@ -19,6 +20,9 @@ var (
 const (
 	spinDurationKey = "session.intra_op.spin_duration_us"
 	spinDurationUs  = "200"
+
+	// disableTelemetryKey is read once by the runtime, when the environment starts.
+	disableTelemetryKey = "ORT_DISABLE_TELEMETRY"
 )
 
 // openSessions counts sessions this package still has open.
@@ -31,7 +35,14 @@ var (
 // Init loads the shared library from ORT_LIB_PATH and starts one environment.
 // A second call after success succeeds. A failed call leaves the environment
 // uninitialized and may be retried. After Shutdown, Init fails.
+// The runtime sends usage data to Microsoft by default. Init turns that off,
+// unless ORT_DISABLE_TELEMETRY already has a value.
 func Init() error {
+	if os.Getenv(disableTelemetryKey) == "" {
+		if err := os.Setenv(disableTelemetryKey, "1"); err != nil {
+			return fmt.Errorf("turn off onnx runtime telemetry: %w", err)
+		}
+	}
 	if err := onnxruntime.Init(); err != nil {
 		return fmt.Errorf("initialize onnx runtime: %w", err)
 	}

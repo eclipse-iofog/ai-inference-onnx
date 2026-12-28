@@ -3,6 +3,7 @@
 package ort
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,4 +129,53 @@ func withoutCGO(env []string) []string {
 		}
 	}
 	return out
+}
+
+// The runtime stores a device identifier in the cache directory when its telemetry starts.
+func TestTelemetryIsOffByDefault(t *testing.T) {
+	if os.Getenv("ORT_TEST_TELEMETRY_CHILD") != "" {
+		if err := Init(); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want bool
+	}{
+		{name: "unset"},
+		{name: "empty", env: []string{disableTelemetryKey + "="}},
+		{name: "turned on", env: []string{disableTelemetryKey + "=0"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := t.TempDir()
+			cmd := exec.Command(os.Args[0], "-test.run=^TestTelemetryIsOffByDefault$")
+			// A short environment: the runtime also turns telemetry off when it finds a CI variable.
+			cmd.Env = append([]string{
+				"ORT_TEST_TELEMETRY_CHILD=1",
+				"ORT_LIB_PATH=" + os.Getenv("ORT_LIB_PATH"),
+				"HOME=" + cache,
+				"XDG_CACHE_HOME=" + cache,
+				"TMPDIR=" + cache,
+			}, tc.env...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("child: %v\n%s", err, out)
+			}
+			// The directory differs between Linux and macOS.
+			started := false
+			err := filepath.WalkDir(cache, func(_ string, entry fs.DirEntry, err error) error {
+				if err == nil && entry.Name() == "deviceid" {
+					started = true
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if started != tc.want {
+				t.Errorf("telemetry started = %v, want %v", started, tc.want)
+			}
+		})
+	}
 }
