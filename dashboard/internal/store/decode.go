@@ -93,10 +93,11 @@ func snapshotFrom(obj map[string]any) (snapshot, bool) {
 
 func decodeModels(v any) ([]Model, bool) {
 	items, ok := v.([]any)
-	if !ok {
+	if !ok || len(items) > modelLimit {
 		return nil, false
 	}
 	models := make([]Model, 0, len(items))
+	seen := make(map[[2]string]bool, len(items))
 	for _, item := range items {
 		obj, objOK := asMap(item)
 		if !objOK {
@@ -106,6 +107,11 @@ func decodeModels(v any) ([]Model, bool) {
 		if !modelOK {
 			return nil, false
 		}
+		id := [2]string{model.Name, model.Version}
+		if seen[id] {
+			return nil, false
+		}
+		seen[id] = true
 		models = append(models, model)
 	}
 	sortModels(models)

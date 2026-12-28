@@ -37,7 +37,9 @@ Makefile                       local and CI quality gate
 
 ## Dashboard
 
-The dashboard module does not link ONNX Runtime.
+The dashboard module does not link ONNX Runtime. The pages are templates in `dashboard/internal/page/templates`, and their style, script and fonts are in `dashboard/internal/page/assets`. The content policy refuses inline style and script and any other server, so keep both in files there.
+
+A directory under `assets/brand` holds the mark, the icon and the product name of one brand. The build argument `BRAND` of `build/Dockerfile.dashboard` selects it. Code does not name a brand. A build without `BRAND` shows no mark.
 
 ## Comments
 

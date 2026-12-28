@@ -71,12 +71,15 @@ func dialSubscriber(cfg config, snapshots *store.Store, logger *slog.Logger) (*s
 		nats.IgnoreAuthErrorAbort(),
 		credentials(cfg.NATSCredsPath, logger),
 		nats.ConnectHandler(func(nc *nats.Conn) {
+			snapshots.Resume()
 			logger.Info("nats connected", "server", nc.ConnectedAddr())
 		}),
 		nats.ReconnectHandler(func(nc *nats.Conn) {
+			snapshots.Resume()
 			logger.Info("nats connected", "server", nc.ConnectedAddr())
 		}),
 		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+			snapshots.Pause()
 			logger.Info("nats disconnected", "error", errorText(err))
 		}),
 		nats.ReconnectErrHandler(func(_ *nats.Conn, err error) {

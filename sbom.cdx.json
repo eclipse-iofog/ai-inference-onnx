@@ -418,6 +418,26 @@
       "version": "10.15.1.29"
     },
     {
+      "bom-ref": "pkg:github/vercel/geist-font@1.900",
+      "description": "Geist and Geist Mono, embedded in the dashboard. The license is also staged as /licenses/Geist-OFL.txt.",
+      "licenses": [
+        {
+          "expression": "OFL-1.1"
+        }
+      ],
+      "name": "Geist fonts",
+      "properties": [
+        {
+          "name": "inference:closures",
+          "value": "dashboard"
+        }
+      ],
+      "purl": "pkg:github/vercel/geist-font@1.900",
+      "scope": "required",
+      "type": "library",
+      "version": "1.900"
+    },
+    {
       "bom-ref": "pkg:golang/github.com/antithesishq/antithesis-sdk-go@v0.8.0-default-no-op",
       "licenses": [
         {
@@ -950,6 +970,7 @@
         "pkg:generic/qnn@2.51.0.260929",
         "pkg:generic/tensorrt@10.14.1.48",
         "pkg:generic/tensorrt@10.15.1.29",
+        "pkg:github/vercel/geist-font@1.900",
         "pkg:golang/github.com/beorn7/perks@v1.0.1",
         "pkg:golang/github.com/cespare/xxhash/v2@v2.3.0",
         "pkg:golang/github.com/fsnotify/fsnotify@v1.10.1",
@@ -1002,7 +1023,7 @@
       ]
     }
   },
-  "serialNumber": "urn:uuid:a70074d1-07db-50fe-b8b1-312d928c1c97",
+  "serialNumber": "urn:uuid:2f2b77a4-2b36-5cbb-919d-2da5f138e4a7",
   "specVersion": "1.6",
   "version": 1
 }

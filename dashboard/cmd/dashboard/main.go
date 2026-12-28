@@ -1,4 +1,4 @@
-// Command dashboard serves the nodes, models, and engine pages.
+// Command dashboard serves the overview, engines, engine, and models pages.
 // It listens for engine snapshots when both the NATS server URL and the credentials path are set.
 // If either is unset, it stays up and the pages say that NATS is not configured.
 // A server that cannot be reached is retried in the background and does not stop the process.

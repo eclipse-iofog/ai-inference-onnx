@@ -35,9 +35,9 @@ func TestRoutesWhenNATSIsUnset(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(body), "NATS is not configured.") || !strings.Contains(string(body), "No engines.") {
 		t.Fatalf("root %d %s", status, body)
 	}
-	status, body = get(t, port, "/nodes")
-	if status != http.StatusOK || !strings.Contains(string(body), "NATS is not configured.") || !strings.Contains(string(body), "<h1>Nodes</h1>") {
-		t.Fatalf("nodes %d %s", status, body)
+	status, body = get(t, port, "/engines")
+	if status != http.StatusOK || !strings.Contains(string(body), "NATS is not configured.") || !strings.Contains(string(body), "<h1>Engines</h1>") {
+		t.Fatalf("engines %d %s", status, body)
 	}
 	status, body = get(t, port, "/models")
 	if status != http.StatusOK || !strings.Contains(string(body), "NATS is not configured.") {
@@ -48,7 +48,7 @@ func TestRoutesWhenNATSIsUnset(t *testing.T) {
 		t.Fatalf("engine %d %s", status, body)
 	}
 
-	for _, path := range []string{"/health", "/nodes", "/models", "/engines/engine-a", "/"} {
+	for _, path := range []string{"/health", "/nodes", "/models", "/engines", "/engines/engine-a", "/static/app.js", "/"} {
 		status, _ = call(t, http.MethodPost, port, path, "bearer-token-6b1d0e4a9c", "tensor-body-9f3c")
 		if status != http.StatusMethodNotAllowed {
 			t.Fatalf("POST %s status %d", path, status)
@@ -179,7 +179,7 @@ func TestMissingCredentialsStayUp(t *testing.T) {
 	t.Cleanup(proc.kill)
 	waitHealth(t, port)
 	waitLog(t, proc, "nats credentials could not be read, retrying")
-	body := getBody(t, port, "/nodes")
+	body := getBody(t, port, "/")
 	if !strings.Contains(body, "NATS is not connected.") || strings.Contains(body, "NATS is not configured.") {
 		t.Fatalf("body %s", body)
 	}

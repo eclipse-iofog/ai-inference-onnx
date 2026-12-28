@@ -1,0 +1,6 @@
+{{define "engines"}}{{template "top" .}}<div class="stack" id="live-head" data-live>
+<header class="page-head"><div><h1>Engines</h1><p class="muted">{{.Summary}}</p></div>{{template "fresh" .}}</header>
+{{template "notice" .}}</div>
+{{template "toolbar" .}}<div class="stack" id="live-main" data-live>
+{{if .Empty}}{{template "no-engines"}}{{else}}{{template "engine-table" .Engines}}{{template "time-legend"}}{{end}}</div>
+{{template "bottom" .}}{{end}}
