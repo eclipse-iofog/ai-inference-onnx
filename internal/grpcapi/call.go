@@ -117,8 +117,8 @@ func (s *Server) messageLimit() int64 {
 type call struct {
 	stream grpc.ServerStream
 	hold   *batch.Hold
-	// pending is the read that was still running when its time was over. It ends when the call has returned.
-	pending <-chan error
+	// pending is set when the read was still running when its time was over. It is closed when the read ends.
+	pending <-chan struct{}
 }
 
 // receive reads the message and reserves what it needs once it is decoded.
@@ -142,7 +142,11 @@ func (c *call) receive(m any, limit int64) error {
 func (c *call) within(allowed func() time.Duration, f func() error) error {
 	started := time.Now()
 	done := make(chan error, 1)
-	go func() { done <- f() }()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		done <- f()
+	}()
 	timer := time.NewTimer(allowed())
 	defer timer.Stop()
 	for {
@@ -152,7 +156,7 @@ func (c *call) within(allowed func() time.Duration, f func() error) error {
 		case <-timer.C:
 			left := allowed() - time.Since(started)
 			if left <= 0 {
-				c.pending = done
+				c.pending = ended
 				return batch.ErrSlowBody
 			}
 			timer.Reset(left)
