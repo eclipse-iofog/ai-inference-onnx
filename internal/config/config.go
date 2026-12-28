@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -30,6 +31,10 @@ const (
 	defaultThreads         = 1
 	defaultQueueCapacity   = 8
 	defaultMaxPayloadBytes = 32 << 20 // 32 MiB
+	// unsetInflightBytes marks MaxInflightBytes as not configured until the payload limit is known.
+	unsetInflightBytes = math.MinInt
+	// inflightPayloads is how many payloads of the largest size fit in the default MaxInflightBytes.
+	inflightPayloads       = 4
 	defaultMetricsInterval = 10 * time.Second
 	defaultConfigPath      = "/etc/inference/config.yaml"
 	defaultLogLevel        = "info"
@@ -81,6 +86,9 @@ type Config struct {
 	InterOpThreads int
 	// MaxPayloadBytes is the maximum request payload size.
 	MaxPayloadBytes int
+	// MaxInflightBytes is the limit on the request bytes that all callers hold together.
+	// Load sets it to four times MaxPayloadBytes when it is not configured.
+	MaxInflightBytes int
 	// QueueCapacity is the per-model queue limit.
 	QueueCapacity int
 	// BatchDelayMicroseconds is how long a short queue waits before it runs.
@@ -122,6 +130,7 @@ type fileConfig struct {
 	IntraOpThreads         *int    `yaml:"intraOpThreads"`
 	InterOpThreads         *int    `yaml:"interOpThreads"`
 	MaxPayloadBytes        *int    `yaml:"maxPayloadBytes"`
+	MaxInflightBytes       *int    `yaml:"maxInflightBytes"`
 	QueueCapacity          *int    `yaml:"queueCapacity"`
 	BatchDelayMicroseconds *int    `yaml:"batchDelayMicroseconds"`
 	MetricsInterval        *string `yaml:"metricsInterval"`
@@ -145,6 +154,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.ServerID = serverID
+	switch {
+	case cfg.MaxInflightBytes == unsetInflightBytes:
+		payload := min(max(cfg.MaxPayloadBytes, 0), math.MaxInt/inflightPayloads)
+		cfg.MaxInflightBytes = inflightPayloads * payload
+	case cfg.MaxInflightBytes < 1:
+		return Config{}, errors.New("max inflight bytes must be greater than zero")
+	default:
+	}
 	applyLabels(&cfg)
 	if err := validate(&cfg); err != nil {
 		return Config{}, err
@@ -154,17 +171,18 @@ func Load() (Config, error) {
 
 func defaults() Config {
 	return Config{
-		ModelsPath:      defaultModelsPath,
-		KnowledgePath:   defaultKnowledgePath,
-		HTTPPort:        defaultHTTPPort,
-		GRPCPort:        defaultGRPCPort,
-		MetricsPort:     defaultMetricsPort,
-		IntraOpThreads:  defaultThreads,
-		InterOpThreads:  defaultThreads,
-		MaxPayloadBytes: defaultMaxPayloadBytes,
-		QueueCapacity:   defaultQueueCapacity,
-		MetricsInterval: defaultMetricsInterval,
-		LogLevel:        defaultLogLevel,
+		ModelsPath:       defaultModelsPath,
+		KnowledgePath:    defaultKnowledgePath,
+		HTTPPort:         defaultHTTPPort,
+		GRPCPort:         defaultGRPCPort,
+		MetricsPort:      defaultMetricsPort,
+		IntraOpThreads:   defaultThreads,
+		InterOpThreads:   defaultThreads,
+		MaxPayloadBytes:  defaultMaxPayloadBytes,
+		MaxInflightBytes: unsetInflightBytes,
+		QueueCapacity:    defaultQueueCapacity,
+		MetricsInterval:  defaultMetricsInterval,
+		LogLevel:         defaultLogLevel,
 	}
 }
 
@@ -213,6 +231,7 @@ func applyFile(cfg *Config) (string, bool, error) {
 	setInt(&cfg.IntraOpThreads, file.IntraOpThreads)
 	setInt(&cfg.InterOpThreads, file.InterOpThreads)
 	setInt(&cfg.MaxPayloadBytes, file.MaxPayloadBytes)
+	setInt(&cfg.MaxInflightBytes, file.MaxInflightBytes)
 	setInt(&cfg.QueueCapacity, file.QueueCapacity)
 	setInt(&cfg.BatchDelayMicroseconds, file.BatchDelayMicroseconds)
 	if file.MetricsInterval != nil {
@@ -268,6 +287,9 @@ func applyEnv(cfg *Config) error {
 		return err
 	}
 	if err := applyIntEnv(&cfg.MaxPayloadBytes, "MAX_PAYLOAD_BYTES"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.MaxInflightBytes, "MAX_INFLIGHT_BYTES"); err != nil {
 		return err
 	}
 	if err := applyIntEnv(&cfg.QueueCapacity, "QUEUE_CAPACITY"); err != nil {

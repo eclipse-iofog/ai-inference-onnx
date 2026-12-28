@@ -176,6 +176,7 @@ func TestListenerPlainURLDoesNotReadCAFile(t *testing.T) {
 	missingCA := filepath.Join(t.TempDir(), "missing-ca.pem")
 	l, logs := listen(t, ListenerConfig{URL: srv.ClientURL(), CredsPath: path, CAFile: missingCA})
 	waitFor(t, "connected", l.Connected)
+	waitSubscribed(t, l)
 	if got := logged(t, logs, "WARN", caMessage); len(got) != 0 {
 		t.Fatalf("nats:// read the CA file: %+v", got)
 	}
@@ -196,6 +197,7 @@ func TestListenerTLSTrustsCAFile(t *testing.T) {
 
 	l, logs := listen(t, ListenerConfig{URL: url, CredsPath: path, CAFile: caPath})
 	waitFor(t, "connected over TLS", l.Connected)
+	waitSubscribed(t, l)
 	if state, err := l.conn.TLSConnectionState(); err != nil || !state.HandshakeComplete {
 		t.Fatalf("connection is not TLS: %v", err)
 	}

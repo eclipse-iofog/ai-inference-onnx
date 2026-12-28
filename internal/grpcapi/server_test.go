@@ -385,11 +385,12 @@ func TestAuthDenialIsLogged(t *testing.T) {
 	_, err := client.ModelInfer(withAuth(callCtx(t), "Bearer "+badStaticToken), &openinference.ModelInferRequest{ModelName: "demo"})
 	assertStatus(t, err, codes.Unauthenticated, "unauthenticated", staticToken, badStaticToken)
 
+	// The call is refused before its message is read, so the log cannot name the model.
 	out := buf.String()
 	if strings.Contains(out, staticToken) || strings.Contains(out, badStaticToken) || strings.Contains(out, "Bearer") {
 		t.Fatalf("log contains a credential:\n%s", out)
 	}
-	if strings.Count(out, `"msg":"auth"`) != 1 || !strings.Contains(out, `"decision":"unauthenticated"`) || !strings.Contains(out, `"model":"demo"`) || !strings.Contains(out, `"transport":"grpc"`) {
+	if strings.Count(out, `"msg":"auth"`) != 1 || !strings.Contains(out, `"decision":"unauthenticated"`) || strings.Contains(out, `"model"`) || !strings.Contains(out, `"transport":"grpc"`) {
 		t.Fatalf("auth log %s", out)
 	}
 }

@@ -73,7 +73,7 @@ The response carries `model_version` `"1"` and output `C`:
 
 `sequence_id`, `sequence_start`, and `sequence_end` are 400. There is no sequence batcher. Ignoring those keys would run a sequence request as a stateless one. `timeout` is an integer in microseconds. `0` means the queue does not expire the request. A non-zero timeout that elapses while the request is still waiting is 504. The queue and the batch rules are in [Scheduling](scheduling.md). Any other parameter key is accepted and ignored, and it is not echoed.
 
-A model that is `LOADING`, or a full queue, is 503. An unknown model or version is 404. A model that is `UNAVAILABLE` is 400.
+A model that is `LOADING`, or a full queue, is 503. A request that does not fit in `maxInflightBytes` is 503 with `Retry-After: 1`. A body that arrives too slowly is 408. Both limits are in [Configuration](configuration.md#request-limits). An unknown model or version is 404. A model that is `UNAVAILABLE` is 400.
 
 ## Load
 

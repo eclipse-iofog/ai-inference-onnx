@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/auth"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/buildinfo"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/config"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/grpcapi"
@@ -42,7 +43,9 @@ var _ httpapi.Catalog = (*modelRuntime)(nil)
 const (
 	// headerTimeout bounds how long a connection may sit before sending headers.
 	headerTimeout = 10 * time.Second
-	// stopTimeout bounds how long in-flight health checks may finish after a signal.
+	// idleTimeout is how long an HTTP connection without requests stays open.
+	idleTimeout = 120 * time.Second
+	// stopTimeout bounds how long open calls may finish after a signal.
 	stopTimeout = 5 * time.Second
 )
 
@@ -73,6 +76,8 @@ func run() int {
 	// notes receives a copy of the model list after a state is stored.
 	notes := make(chan []metrics.ModelState, 16)
 	models := startModels(cfg, logger, notes)
+	// budget counts the request bytes of REST, gRPC and NATS together.
+	budget := batch.NewBudget(cfg.MaxInflightBytes)
 	api := httpapi.New(checker, models.ready)
 	api.SetIdentity(cfg.ServerID, buildinfo.Version)
 	api.SetRuntime(models.executionProviders(), models.runtimeVersion())
@@ -81,11 +86,14 @@ func run() int {
 		Catalog:         models,
 		Runner:          models,
 		MaxPayloadBytes: cfg.MaxPayloadBytes,
+		Budget:          budget,
 		Logger:          logger,
 	})
 	httpServer := &http.Server{
 		Handler:           api,
 		ReadHeaderTimeout: headerTimeout,
+		ReadTimeout:       batch.BodyGrace,
+		IdleTimeout:       idleTimeout,
 		ErrorLog:          httpErrorLog(logger),
 	}
 	grpcServer := newGRPCServer(checker, models.ready, tlsConfig)
@@ -96,6 +104,7 @@ func run() int {
 		Catalog:         models,
 		Runner:          models,
 		MaxPayloadBytes: cfg.MaxPayloadBytes,
+		Budget:          budget,
 		Logger:          logger,
 	})
 
@@ -106,6 +115,8 @@ func run() int {
 	metricsServer := &http.Server{
 		Handler:           newMetricsHandler(registry),
 		ReadHeaderTimeout: headerTimeout,
+		ReadTimeout:       batch.BodyGrace,
+		IdleTimeout:       idleTimeout,
 		ErrorLog:          httpErrorLog(logger),
 	}
 
@@ -145,7 +156,7 @@ func run() int {
 		Notes:  notes,
 		Logger: logger,
 	}).Run(snapCtx)
-	bus := startNATS(natsCtx, cfg, models, logger)
+	bus := startNATS(natsCtx, cfg, models, budget, logger)
 	leaf.Store(bus)
 	stopAll := func() int {
 		cancelSnap()
@@ -253,11 +264,18 @@ func serveGRPC(server *grpcapi.Server, ln net.Listener) error {
 	return err
 }
 
+// stop closes the three listeners together, so open calls on all of them share stopTimeout.
 func stop(httpServer *http.Server, metricsServer *http.Server, grpcServer *grpcapi.Server) error {
-	grpcServer.GracefulStop()
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
-	return errors.Join(shutdownServer(ctx, "http", httpServer), shutdownServer(ctx, "metrics", metricsServer))
+	grpcDone := make(chan struct{})
+	go func() {
+		defer close(grpcDone)
+		grpcServer.Shutdown(ctx)
+	}()
+	err := errors.Join(shutdownServer(ctx, "http", httpServer), shutdownServer(ctx, "metrics", metricsServer))
+	<-grpcDone
+	return err
 }
 
 func shutdownServer(ctx context.Context, name string, server *http.Server) error {

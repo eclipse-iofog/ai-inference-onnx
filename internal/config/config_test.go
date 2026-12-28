@@ -3,8 +3,10 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1114,6 +1116,7 @@ func isolateEnv(t *testing.T) {
 		"INTRA_OP_THREADS",
 		"INTER_OP_THREADS",
 		"MAX_PAYLOAD_BYTES",
+		"MAX_INFLIGHT_BYTES",
 		"QUEUE_CAPACITY",
 		"BATCH_DELAY_US",
 		"METRICS_INTERVAL",
@@ -1215,5 +1218,51 @@ func assertRandomID(t *testing.T, id string) {
 	}
 	if len(raw) != 16 || hex.EncodeToString(raw) != id {
 		t.Fatalf("server id %q", id)
+	}
+}
+
+func TestMaxInflightBytes(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		env  map[string]string
+		want int
+		fail bool
+	}{
+		{name: "default", want: 128 << 20},
+		{name: "four payloads", env: map[string]string{"MAX_PAYLOAD_BYTES": "1000"}, want: 4000},
+		{name: "huge payload", env: map[string]string{"MAX_PAYLOAD_BYTES": strconv.Itoa(math.MaxInt)}, want: math.MaxInt / 4 * 4},
+		{name: "file", yaml: "maxInflightBytes: 700\n", want: 700},
+		{name: "environment over file", yaml: "maxInflightBytes: 700\n", env: map[string]string{"MAX_INFLIGHT_BYTES": "900"}, want: 900},
+		{name: "zero", env: map[string]string{"MAX_INFLIGHT_BYTES": "0"}, fail: true},
+		{name: "negative", yaml: "maxInflightBytes: -1\n", fail: true},
+		{name: "text", env: map[string]string{"MAX_INFLIGHT_BYTES": "many"}, fail: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", "disabled")
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tc.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CONFIG_PATH", path)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			cfg, err := Load()
+			if tc.fail {
+				if err == nil {
+					t.Fatal("the value was accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MaxInflightBytes != tc.want {
+				t.Fatalf("max inflight bytes %d, want %d", cfg.MaxInflightBytes, tc.want)
+			}
+		})
 	}
 }

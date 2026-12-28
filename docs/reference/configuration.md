@@ -33,12 +33,42 @@ Listeners bind all interfaces. REST listens on 8000, gRPC on 8001, and metrics o
 | `intraOpThreads` | `INTRA_OP_THREADS` | `1` |
 | `interOpThreads` | `INTER_OP_THREADS` | `1` |
 | `maxPayloadBytes` | `MAX_PAYLOAD_BYTES` | 32 MiB |
+| `maxInflightBytes` | `MAX_INFLIGHT_BYTES` | 4 × `maxPayloadBytes`, 128 MiB |
 | `queueCapacity` | `QUEUE_CAPACITY` | `8` |
 | `batchDelayMicroseconds` | `BATCH_DELAY_US` | `0` |
 | `metricsInterval` | `METRICS_INTERVAL` | `10s` |
 | `serverId` | `ENGINE_SERVER_ID` | see below |
 
 NATS stays off unless both `natsServerUrl` and `natsCredsPath` are set. When a model file omits its own batch delay, `batchDelayMicroseconds` is the delay. `metricsInterval` is a duration, and the default publishes a snapshot every 10 seconds.
+
+## Request limits
+
+`maxPayloadBytes` limits one request. `maxInflightBytes` limits the request bytes that all callers hold together on REST, gRPC, and NATS. A value below 1 exits the process. A request that does not fit is refused with 503 on REST and NATS and `UNAVAILABLE` on gRPC, `server is busy with other requests`. REST adds `Retry-After: 1`. A single request that is larger than `maxInflightBytes` runs when no other request holds bytes.
+
+| Request | What counts |
+|---|---|
+| Binary tensors | The body, from before it is read until the reply is written |
+| JSON | The body while it arrives. Twice the JSON text and the size of the decoded tensors from then on |
+| gRPC | `maxPayloadBytes` until the message has arrived, because its size is not known before. Then the decoded message, and a second copy of typed `contents` |
+| NATS upload | The header and the declared suffix, from the accept to the result |
+
+Health calls never count and are never refused. Metadata and index calls count on gRPC only, while their message arrives. A gRPC call waits up to 1 second for room.
+
+The limit covers request bytes. What finished requests leave behind comes on top until the server frees it, which it does early when the limit is nearly reached. Models, model outputs, and the memory of ONNX Runtime come on top.
+
+| Time limit | Value |
+|---|---|
+| Request headers on REST, the handshake on gRPC | 10 seconds |
+| A pause inside a REST body | 10 seconds |
+| A whole body on REST, gRPC, and NATS | 10 seconds, plus 1 second for each 64 KiB |
+| The next slice of a NATS upload | 5 seconds |
+| Reading a reply on REST | 10 seconds, plus 1 second for each 64 KiB |
+| An idle REST or gRPC connection | 120 seconds |
+| Open gRPC calls after a stop signal | 5 seconds, then they are closed |
+
+On gRPC the time limit counts the bytes that arrive on the connection. A JSON `parameters` object is at most 64 KiB. A gRPC message whose decoded size is more than twice `maxPayloadBytes` is `INVALID_ARGUMENT`.
+
+One gRPC connection may have 100 calls open. A client library waits when it reaches that number.
 
 ## API group
 
@@ -67,11 +97,11 @@ The message is the event name. The detail is in attributes. A failure is an `err
 | `error` | A step the process attempted and could not finish. The message is `configuration`, `authentication`, `listen`, `runtime`, `models`, `watch`, `serve`, `stop`, `nats`, or `infer` when a run did not finish. |
 | `debug` | `infer` for a call that finished, and `batch` for a run. Timing is `duration_us` on infer, and `queue_wait_us` and `run_us` on a batch. |
 
-`start` records the engine version, the auth mode, the API group, the three ports, and whether TLS is on. It also records the model and knowledge paths, the queue capacity, the payload limit, the thread counts, the batch delay, the metrics interval, and whether NATS is enabled. It does not record the static token, a NATS URL, a credentials path, or a certificate path. NATS stays off when that field is false, and the process does not dial.
+`start` records the engine version, the auth mode, the API group, the three ports, and whether TLS is on. It also records the model and knowledge paths, the queue capacity, the payload limit, the limit on all request bytes, the thread counts, the batch delay, the metrics interval, and whether NATS is enabled. It does not record the static token, a NATS URL, a credentials path, or a certificate path. NATS stays off when that field is false, and the process does not dial.
 
 `infer` is one record for HTTP, gRPC, and NATS. It names `transport`, the model, the version, the caller request id, the HTTP status, and `duration_us`. gRPC also names `grpc_code`. A failure adds `error` and `error_kind`. An id longer than 256 bytes is cut. Success stays at debug.
 
-`auth` names the transport, the HTTP method and path or the gRPC method, the model when the call names one, and `decision` (`unauthenticated` or `forbidden`). Health and metrics stay open and are not logged. Each denied call is one line.
+`auth` names the transport, the HTTP method and path or the gRPC method, the model when the call names one and its message was read, and `decision` (`unauthenticated` or `forbidden`). Health and metrics stay open and are not logged. Each denied call is one line.
 
 A failed metrics publish is one `warn`. Further failures stay quiet until a publish succeeds or one metrics interval has passed.
 

@@ -7,12 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Request limits:** `MAX_INFLIGHT_BYTES` (`maxInflightBytes`) limits the request bytes that all callers hold together on REST, gRPC and NATS. The default is four times `MAX_PAYLOAD_BYTES`, 128 MiB. A request that does not fit is 503 with `Retry-After: 1`, or `UNAVAILABLE` on gRPC. Health calls are never refused.
+- **Time limits:** A request body must arrive within 10 seconds plus 1 second for each 64 KiB, and a REST body may not pause for longer than 10 seconds. A slow REST body is 408. An idle REST or gRPC connection closes after 120 seconds. After a stop signal, open gRPC calls have 5 seconds to finish.
+
 ### Changed
 
+- **gRPC:** A call without a valid credential is refused when its headers arrive, so the `auth` log line of that call no longer names the model. One connection may have 100 calls open. A message whose decoded size is more than twice `MAX_PAYLOAD_BYTES` is `INVALID_ARGUMENT`.
+- **JSON:** A JSON body is decoded without copying its inputs first. A `parameters` object larger than 64 KiB is 400.
+- **REST:** An infer reply has a `Content-Length`. A repository index body larger than 64 KiB is 400.
 - **CI:** The tests that load a session now run on amd64 and arm64 with the race detector, against the ONNX Runtime library from the engine image. `make test-runtime` runs them locally. `make bench` measures tensor decoding, encoding, and one session run, and CI prints the result in the job summary.
 
 ### Fixed
 
+- **Tests:** Two NATS listener tests sent a request before the listener had subscribed and could fail on a slow machine.
 - `make vulncheck` and `make security-code` now install the pinned govulncheck (v1.11.0) and gosec (v2.30.0) on every run, so both are always built with the Go in use. A copy left over from an older Go could not load Go 1.27 packages. `make lint` reinstalls golangci-lint when the binary is not v2.16.0.
 
 ## [v0.1.1]

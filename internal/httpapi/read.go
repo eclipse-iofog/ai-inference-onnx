@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
@@ -17,6 +18,9 @@ const (
 	indexBodyEmpty    = "repository index body is empty"
 	indexBodyInvalid  = "repository index body is invalid"
 	indexReadyNotBool = "repository index ready is not a boolean"
+
+	// maxIndexBody is the largest repository index body. A valid body holds one flag.
+	maxIndexBody = 64 << 10
 )
 
 // Catalog is a read-only snapshot of model directories.
@@ -115,7 +119,7 @@ func (s *Server) handleRepositoryIndex(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxIndexBody))
 	if err != nil {
 		writeStatus(w, &batch.InvalidError{Reason: indexBodyInvalid})
 		return
@@ -229,6 +233,9 @@ func wireShape(shape []int64) []int64 {
 
 func writeStatus(w http.ResponseWriter, err error) {
 	result := batch.Status(err)
+	if result.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(result.RetryAfter))
+	}
 	writeDocument(w, result.HTTP, errorDocument{Error: result.Message})
 }
 

@@ -182,6 +182,9 @@ func jsonParams(where string, raw json.RawMessage) (map[string]Param, error) {
 		return nil, nil
 	}
 	raw = bytes.TrimSpace(raw)
+	if len(raw) > maxParameterBytes {
+		return nil, invalidf("%s parameters are larger than %d bytes", where, maxParameterBytes)
+	}
 	var m map[string]json.RawMessage
 	if raw[0] != '{' || json.Unmarshal(raw, &m) != nil {
 		return nil, invalidf("%s parameters must be a JSON object", where)

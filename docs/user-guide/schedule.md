@@ -38,6 +38,7 @@ A delay above 0 waits, measured from the oldest request in the batch, until the 
 | Situation | HTTP | What you do |
 |---|---|---|
 | The queue already holds `QUEUE_CAPACITY` requests | 503 | Retry |
+| All callers together hold `MAX_INFLIGHT_BYTES` of requests | 503 | Retry after 1 second |
 | `timeout` microseconds elapse while the request is still waiting | 504 | Retry, or raise the timeout |
 | The model is `LOADING` | 503 | Retry after the reload finishes |
 | The model is `UNAVAILABLE`, or the tensor does not match the signature | 400 | Change the request or the model file. Retrying the same body fails again |

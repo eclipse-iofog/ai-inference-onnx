@@ -41,20 +41,33 @@ type RequestedOutput struct {
 // A header length of zero is the raw-binary request.
 // Binary tensor data in the result shares memory with body.
 func DecodeHTTP(sig Signature, body []byte, headerLength int64) (*Request, error) {
+	return DecodeHeld(sig, body, headerLength, nil)
+}
+
+// DecodeHeld is DecodeHTTP for a request whose bytes are counted.
+// hold already covers body. The memory that JSON needs is reserved before it is used, and ErrBusy means it did not fit.
+// The caller releases hold.
+func DecodeHeld(sig Signature, body []byte, headerLength int64, hold *Hold) (*Request, error) {
 	switch {
 	case headerLength == NoHeaderLength:
-		return decodeDocument(sig, body, nil, false)
+		return decodeDocument(sig, body, nil, false, hold)
 	case headerLength == 0:
 		return DecodeRaw(sig, body)
 	case headerLength < 0 || headerLength > int64(len(body)):
 		return nil, invalidf("Inference-Header-Content-Length is outside the body")
 	default:
-		return decodeDocument(sig, body[:headerLength], body[headerLength:], true)
+		return decodeDocument(sig, body[:headerLength], body[headerLength:], true, hold)
 	}
 }
 
-func decodeDocument(sig Signature, doc, suffix []byte, framed bool) (*Request, error) {
-	top, ok := jsonObject(doc)
+func decodeDocument(sig Signature, doc, suffix []byte, framed bool, hold *Hold) (*Request, error) {
+	if err := hold.add(int64(len(doc)) * (jsonCost - 1)); err != nil {
+		return nil, err
+	}
+	if !json.Valid(doc) {
+		return nil, invalidf("request body must be a JSON object")
+	}
+	top, ok := jsonObject(doc, "id", "parameters", "inputs", "outputs")
 	if !ok {
 		return nil, invalidf("request body must be a JSON object")
 	}
@@ -71,7 +84,7 @@ func decodeDocument(sig Signature, doc, suffix []byte, framed bool) (*Request, e
 	if req.Parameters, err = ParseRequestParameters(params); err != nil {
 		return nil, err
 	}
-	if req.Inputs, err = decodeInputs(sig, top["inputs"], suffix, framed); err != nil {
+	if req.Inputs, err = decodeInputs(sig, top["inputs"], suffix, framed, hold); err != nil {
 		return nil, err
 	}
 	if req.Outputs, err = decodeOutputs(sig, top["outputs"], req.Parameters); err != nil {
@@ -80,8 +93,9 @@ func decodeDocument(sig Signature, doc, suffix []byte, framed bool) (*Request, e
 	return req, nil
 }
 
-func decodeInputs(sig Signature, raw json.RawMessage, suffix []byte, framed bool) ([]Tensor, error) {
-	items, ok := jsonArray(raw)
+func decodeInputs(sig Signature, raw json.RawMessage, suffix []byte, framed bool, hold *Hold) ([]Tensor, error) {
+	// One input more than the model has is a duplicate or unknown, so the rest is not looked at.
+	items, ok := jsonArray(raw, len(sig.Inputs))
 	if !ok {
 		return nil, invalidf("request inputs must be a JSON array")
 	}
@@ -90,7 +104,7 @@ func decodeInputs(sig Signature, raw json.RawMessage, suffix []byte, framed bool
 	seen := make([]bool, len(sig.Inputs))
 	var offset int64
 	for _, item := range items {
-		obj, ok := jsonObject(item)
+		obj, ok := jsonObject(item, "name", "datatype", "shape", "data", "parameters")
 		if !ok {
 			return nil, invalidf("each request input must be a JSON object")
 		}
@@ -147,7 +161,7 @@ func decodeInputs(sig Signature, raw json.RawMessage, suffix []byte, framed bool
 				return nil, invalidf("input %q: %v", name, err)
 			}
 		case hasData:
-			if t.Data, err = decodeJSONData(name, t.Datatype, t.Shape, count, obj["data"]); err != nil {
+			if t.Data, err = decodeJSONData(name, t.Datatype, t.Shape, count, obj["data"], hold); err != nil {
 				return nil, err
 			}
 		default:
@@ -181,7 +195,7 @@ func decodeInputHeader(spec TensorSpec, obj map[string]json.RawMessage, maxBatch
 		return t, 0, invalidf("input %q datatype is %s and the model expects %s", spec.Name, d, spec.Datatype)
 	}
 	t.Datatype = d
-	dims, ok := jsonArray(obj["shape"])
+	dims, ok := jsonArray(obj["shape"], len(spec.Shape))
 	if !ok {
 		return t, 0, invalidf("input %q shape must be a JSON array", spec.Name)
 	}
@@ -207,7 +221,7 @@ func decodeOutputs(sig Signature, raw json.RawMessage, rp RequestParameters) ([]
 	var items []json.RawMessage
 	if !absent(raw) {
 		var ok bool
-		if items, ok = jsonArray(raw); !ok {
+		if items, ok = jsonArray(raw, len(sig.Outputs)); !ok {
 			return nil, invalidf("request outputs must be a JSON array")
 		}
 	}
@@ -218,7 +232,7 @@ func decodeOutputs(sig Signature, raw json.RawMessage, rp RequestParameters) ([]
 	seen := make([]bool, len(sig.Outputs))
 	out := make([]RequestedOutput, 0, len(items))
 	for _, item := range items {
-		obj, ok := jsonObject(item)
+		obj, ok := jsonObject(item, "name", "parameters")
 		if !ok {
 			return nil, invalidf("each requested output must be a JSON object")
 		}
@@ -301,7 +315,7 @@ type jsonWalker struct {
 	out      []byte
 }
 
-func decodeJSONData(name string, d Datatype, shape []int64, count int64, raw json.RawMessage) ([]byte, error) {
+func decodeJSONData(name string, d Datatype, shape []int64, count int64, raw json.RawMessage, hold *Hold) ([]byte, error) {
 	if !d.JSONInput() {
 		return nil, invalidf("%s input %q must be sent as binary data", d, name)
 	}
@@ -314,6 +328,9 @@ func decodeJSONData(name string, d Datatype, shape []int64, count int64, raw jso
 	capHint := min(count, int64(len(raw)/2+1))
 	if size := d.ElementSize(); size > 0 {
 		capHint *= int64(size)
+	}
+	if err := hold.add(capHint); err != nil {
+		return nil, err
 	}
 	w := &jsonWalker{dec: dec, name: name, datatype: d, shape: shape, count: count, out: make([]byte, 0, capHint)}
 	if err := w.array(0); err != nil {
@@ -452,30 +469,6 @@ func appendUint(out []byte, v uint64, size int) []byte {
 		out = append(out, byte(v>>(8*i))) // #nosec G115 -- keeps one byte of v on purpose
 	}
 	return out
-}
-
-func jsonObject(raw []byte) (map[string]json.RawMessage, bool) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return nil, false
-	}
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return nil, false
-	}
-	return m, true
-}
-
-func jsonArray(raw []byte) ([]json.RawMessage, bool) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '[' {
-		return nil, false
-	}
-	var a []json.RawMessage
-	if json.Unmarshal(raw, &a) != nil {
-		return nil, false
-	}
-	return a, true
 }
 
 func jsonString(raw []byte) (string, bool) {
