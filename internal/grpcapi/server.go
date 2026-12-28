@@ -58,6 +58,11 @@ type Server struct {
 	providers  []string
 	ortVersion string
 
+	// replyTime is how long a caller may take to read a reply, for the bytes it has taken so far.
+	replyTime func(int64) time.Duration
+	// writeWait is how long one write to a connection may take.
+	writeWait time.Duration
+
 	listener atomic.Pointer[trackedListener]
 
 	once sync.Once
@@ -79,7 +84,7 @@ func NewTLS(checker *auth.Checker, ready func() bool, tlsConfig *tls.Config) *Se
 }
 
 func newServer(checker *auth.Checker, ready func() bool, tlsConfig *tls.Config) *Server {
-	return &Server{checker: checker, ready: ready, tlsConfig: tlsConfig}
+	return &Server{checker: checker, ready: ready, tlsConfig: tlsConfig, replyTime: replyTime, writeWait: writeWait}
 }
 
 // SetIdentity records the server id and engine version that server metadata reports.
@@ -103,7 +108,7 @@ func (s *Server) SetRuntime(providers []string, ortVersion string) {
 
 // Serve accepts connections on lis until Stop or GracefulStop.
 func (s *Server) Serve(lis net.Listener) error {
-	tracked := trackListener(lis)
+	tracked := trackListener(lis, s.writeWait, s.logSlowReader)
 	s.listener.Store(tracked)
 	return s.server().Serve(tracked)
 }

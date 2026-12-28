@@ -45,6 +45,7 @@ A provider that started and then rejected a node may still run that node on CPU.
 | `info` | `runtime` | The ONNX Runtime version and the execution providers, in selection order |
 | `info` | `model` | A model is `READY`, or a load started |
 | `warn` | `model` | A model is `UNAVAILABLE`, with `reason`. With `READY` and `reason`, the new files could not load and the old model still serves. With `READY` and `warning`, more threads can be busy than there are cores: lower the parallel runs or the threads |
+| `warn` | `listener` | A gRPC caller did not read a reply in time and lost its connection |
 | `warn` | `auth` | One denied REST or gRPC call. `decision` is `unauthenticated` or `forbidden` |
 | `warn` | `infer` | A caller was rejected. Attributes include `transport`, the model, the version, the request id, the HTTP status, and `error_kind` |
 | `warn` | `batch` | A batch failed and its requests ran alone. `retry` is `alone`, `id` has the request ids, and `error` is the error of the batch. A request that also failed alone has its own `error` line |
