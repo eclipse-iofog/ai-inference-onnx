@@ -8,12 +8,18 @@ import (
 // maxParameterBytes is the largest JSON text of one parameters object.
 const maxParameterBytes = 64 << 10
 
+// jsonMark holds the bytes that jsonItems acts on. Most bytes of a large tensor are digits, and one lookup passes over them.
+var jsonMark = [256]bool{'"': true, '[': true, '{': true, ']': true, '}': true, ',': true}
+
 // jsonItems calls each with every element of the array or member of the object in raw, until each returns false.
 // The items share memory with raw. raw must be one valid JSON array or object without space around it.
 func jsonItems(raw []byte, each func(item []byte) bool) {
 	body := raw[1 : len(raw)-1]
 	depth, start := 0, 0
 	for i := 0; i < len(body); i++ {
+		if !jsonMark[body[i]] {
+			continue
+		}
 		switch body[i] {
 		case '"':
 			i += stringEnd(body[i:])

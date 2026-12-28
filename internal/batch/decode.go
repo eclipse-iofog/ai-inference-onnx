@@ -3,10 +3,12 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // NoHeaderLength means the request had no Inference-Header-Content-Length header.
@@ -309,8 +311,11 @@ func specIndex(specs []TensorSpec) map[string]int {
 }
 
 // jsonWalker reads nested or flat JSON tensor values in row-major order.
+// It reads raw itself, because a decoder that returns each value on its own takes most of the time of a large tensor.
 type jsonWalker struct {
-	dec      *json.Decoder
+	// raw is a valid JSON array. pos is the next byte to read.
+	raw      []byte
+	pos      int
 	name     string
 	datatype Datatype
 	shape    []int64
@@ -321,13 +326,13 @@ type jsonWalker struct {
 	out      []byte
 }
 
+// decodeJSONData reads the values in raw, which must be valid JSON.
 func decodeJSONData(name string, d Datatype, shape []int64, count int64, raw json.RawMessage, hold *Hold) ([]byte, error) {
 	if !d.JSONInput() {
 		return nil, invalidf("%s input %q must be sent as binary data", d, name)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '[' {
 		return nil, invalidf("input %q data must be a JSON array", name)
 	}
 	// Each JSON value takes at least two bytes with its separator, so the body bounds the first allocation.
@@ -338,7 +343,7 @@ func decodeJSONData(name string, d Datatype, shape []int64, count int64, raw jso
 	if err := hold.add(capHint); err != nil {
 		return nil, err
 	}
-	w := &jsonWalker{dec: dec, name: name, datatype: d, shape: shape, count: count, out: make([]byte, 0, capHint)}
+	w := &jsonWalker{raw: raw, pos: 1, name: name, datatype: d, shape: shape, count: count, out: make([]byte, 0, capHint)}
 	if err := w.array(0); err != nil {
 		return nil, err
 	}
@@ -348,26 +353,52 @@ func decodeJSONData(name string, d Datatype, shape []int64, count int64, raw jso
 	return w.out, nil
 }
 
+// next returns the first byte of the next value in the array that is open, or its closing bracket.
+func (w *jsonWalker) next() byte {
+	for {
+		switch c := w.raw[w.pos]; c {
+		case ' ', '\t', '\n', '\r', ',':
+			w.pos++
+		default:
+			return c
+		}
+	}
+}
+
+// value returns the text of the string, number, or literal that starts at pos, and moves past it.
+func (w *jsonWalker) value() []byte {
+	start := w.pos
+	if w.raw[start] == '"' {
+		w.pos += stringEnd(w.raw[start:]) + 1
+		return w.raw[start:w.pos]
+	}
+	for {
+		switch w.raw[w.pos] {
+		case ',', ']', ' ', '\t', '\n', '\r':
+			return w.raw[start:w.pos]
+		default:
+			w.pos++
+		}
+	}
+}
+
 // array reads the values of one JSON array whose opening bracket was already read.
 func (w *jsonWalker) array(depth int) error {
 	var length int64
-	for w.dec.More() {
-		tok, err := w.dec.Token()
-		if err != nil {
-			return invalidf("input %q data is not valid JSON", w.name)
-		}
-		if delim, ok := tok.(json.Delim); ok {
-			if delim != '[' {
-				return invalidf("input %q data must hold only arrays and values", w.name)
-			}
+	for c := w.next(); c != ']'; c = w.next() {
+		switch c {
+		case '{':
+			return invalidf("input %q data must hold only arrays and values", w.name)
+		case '[':
 			if w.flat || depth+1 >= len(w.shape) {
 				return invalidf("input %q data nesting does not match the shape rank %d", w.name, len(w.shape))
 			}
 			w.nested = true
+			w.pos++
 			if err := w.array(depth + 1); err != nil {
 				return err
 			}
-		} else {
+		default:
 			if !w.nested && depth == 0 {
 				w.flat = true
 			} else if depth != len(w.shape)-1 {
@@ -376,16 +407,15 @@ func (w *jsonWalker) array(depth int) error {
 			if w.seen >= w.count {
 				return invalidf("input %q data has more values than the shape needs", w.name)
 			}
-			if w.out, err = appendJSONValue(w.out, w.datatype, tok); err != nil {
+			var err error
+			if w.out, err = appendJSONValue(w.out, w.datatype, w.value()); err != nil {
 				return invalidf("input %q value %d: %v", w.name, w.seen, err)
 			}
 			w.seen++
 		}
 		length++
 	}
-	if tok, err := w.dec.Token(); err != nil || tok != json.Delim(']') {
-		return invalidf("input %q data is not valid JSON", w.name)
-	}
+	w.pos++
 	if w.nested && length != w.shape[depth] {
 		return invalidf("input %q data dimension %d has %d values and the shape needs %d", w.name, depth, length, w.shape[depth])
 	}
@@ -406,19 +436,21 @@ var integerRanges = map[Datatype][2]int64{
 	TypeUint64: {0, maxExactJSONInteger},
 }
 
-func appendJSONValue(out []byte, d Datatype, tok json.Token) ([]byte, error) {
+// appendJSONValue appends the value in raw, which is one valid JSON string, number, or literal.
+func appendJSONValue(out []byte, d Datatype, raw []byte) ([]byte, error) {
+	number := raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9'
 	switch d {
 	case TypeBool:
-		b, ok := tok.(bool)
-		if !ok {
+		switch raw[0] {
+		case 't':
+			return append(out, 1), nil
+		case 'f':
+			return append(out, 0), nil
+		default:
 			return out, errors.New("BOOL must be true or false")
 		}
-		if b {
-			return append(out, 1), nil
-		}
-		return append(out, 0), nil
 	case TypeBytes:
-		s, ok := tok.(string)
+		s, ok := jsonString(raw)
 		if !ok {
 			return out, errors.New("BYTES must be a string")
 		}
@@ -431,18 +463,17 @@ func appendJSONValue(out []byte, d Datatype, tok json.Token) ([]byte, error) {
 		out = appendUint(out, uint64(len(s)), bytesLengthSize)
 		return append(out, s...), nil
 	case TypeFP32, TypeFP64:
-		num, ok := tok.(json.Number)
-		if !ok {
+		if !number {
 			return out, errors.New("value must be a number")
 		}
 		if d == TypeFP32 {
-			f, err := strconv.ParseFloat(string(num), 32)
+			f, err := strconv.ParseFloat(string(raw), 32)
 			if err != nil {
 				return out, errors.New("number does not fit FP32")
 			}
 			return appendUint(out, uint64(math.Float32bits(float32(f))), 4), nil
 		}
-		f, err := strconv.ParseFloat(string(num), 64)
+		f, err := strconv.ParseFloat(string(raw), 64)
 		if err != nil {
 			return out, errors.New("number does not fit FP64")
 		}
@@ -453,11 +484,10 @@ func appendJSONValue(out []byte, d Datatype, tok json.Token) ([]byte, error) {
 	if !ok {
 		return out, errors.New("datatype has no JSON form")
 	}
-	num, ok := tok.(json.Number)
-	if !ok {
+	if !number {
 		return out, errors.New("value must be an integer")
 	}
-	n, err := strconv.ParseInt(string(num), 10, 64)
+	n, err := strconv.ParseInt(string(raw), 10, 64)
 	switch {
 	case errors.Is(err, strconv.ErrRange):
 		return out, errNotExact
@@ -485,6 +515,14 @@ func jsonString(raw []byte) (string, bool) {
 	if len(raw) == 0 || raw[0] != '"' {
 		return "", false
 	}
+	// Valid UTF-8 without an escape is the value itself.
+	if text := raw[1 : len(raw)-1]; bytes.IndexByte(text, '\\') < 0 && utf8.Valid(text) {
+		return string(text), true
+	}
+	if text, err := jsontext.AppendUnquote(nil, raw); err == nil {
+		return string(text), true
+	}
+	// Unmarshal replaces invalid UTF-8, which the calls above refuse.
 	var s string
 	if json.Unmarshal(raw, &s) != nil {
 		return "", false

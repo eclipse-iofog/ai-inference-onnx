@@ -70,6 +70,33 @@ func TestDecodeJSONDatatypes(t *testing.T) {
 	}
 }
 
+func TestDecodeJSONSpaceAndText(t *testing.T) {
+	cases := []struct {
+		name     string
+		datatype Datatype
+		shape    []int64
+		data     string
+		want     []byte
+	}{
+		{"space around everything", TypeFP32, []int64{2, 2}, " [\n\t[ 1 , 2.5e1 ]\r\n, [-3,4E-1\n] ] ", fp32Bytes(1, 25, -3, 0.4)},
+		{"brackets, commas and quotes in text", TypeBytes, []int64{2, 2}, `[["a]", "b,[" ], ["\"]", "\\"]]`, bytesElements("a]", "b,[", `"]`, `\`)},
+		{"escapes in text", TypeBytes, []int64{2}, `["\u00e9\n", "\ud83d\ude00"]`, bytesElements("é\n", "😀")},
+		{"invalid UTF-8 and half a surrogate pair", TypeBytes, []int64{3}, "[\"a\xff\", \"\\n\xff\", \"\\ud800\"]", bytesElements("a\uFFFD", "\n\uFFFD", "\uFFFD")},
+		{"empty", TypeFP32, []int64{0}, `[ ]`, nil},
+		{"empty rows", TypeFP32, []int64{2, 0}, `[[], [ ]]`, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			shape := strings.ReplaceAll(fmt.Sprint(c.shape), " ", ",")
+			body := fmt.Sprintf(`{"inputs":[{"name":"x","shape":%s,"datatype":%q,"data":%s}]}`, shape, c.datatype, c.data)
+			req := mustDecode(t, oneInput(c.datatype, c.shape...), body)
+			if !bytes.Equal(req.Inputs[0].Data, c.want) {
+				t.Fatalf("data %v, want %v", req.Inputs[0].Data, c.want)
+			}
+		})
+	}
+}
+
 func TestDecodeJSONNestedBool(t *testing.T) {
 	sig := oneInput(TypeBool, 2, 2)
 	req := mustDecode(t, sig, `{"inputs":[{"name":"x","shape":[2,2],"datatype":"BOOL","data":[[true,false],[false,true]]}]}`)
@@ -134,6 +161,9 @@ func TestDecodeJSONRejects(t *testing.T) {
 		{"flat too long", oneInput(TypeFP32, 2, 3), input("FP32", "[2,3]", "[1,2,3,4,5,6,7]"), "more values than the shape needs"},
 		{"nested row too short", oneInput(TypeFP32, 2, 3), input("FP32", "[2,3]", "[[1,2],[3,4,5]]"), "dimension 1 has 2 values"},
 		{"nested too few rows", oneInput(TypeFP32, 2, 3), input("FP32", "[2,3]", "[[1,2,3]]"), "dimension 0 has 1 values"},
+		{"empty row in a vector", oneInput(TypeFP32, 1), input("FP32", "[1]", "[[]]"), "nesting does not match the shape rank"},
+		{"null", oneInput(TypeFP32, 1), input("FP32", "[1]", "[null]"), "must be a number"},
+		{"null text", oneInput(TypeBytes, 1), input("BYTES", "[1]", "[null]"), "BYTES must be a string"},
 		{"object in data", oneInput(TypeFP32, 1), input("FP32", "[1]", `[{"a":1}]`), "only arrays and values"},
 		{"data not array", oneInput(TypeFP32, 1), input("FP32", "[1]", "1"), "data must be a JSON array"},
 		{"variable dimension in request", oneInput(TypeFP32, -1), input("FP32", "[-1]", "[1]"), "negative dimension"},
