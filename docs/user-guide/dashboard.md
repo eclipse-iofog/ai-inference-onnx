@@ -68,4 +68,4 @@ By default the pages follow the light or dark setting of the browser. **Light** 
 
 The dashboard has its own `LOG_LEVEL`, `TLS_ENABLED`, `TLS_CERT`, `TLS_KEY`, and `TLS_CA`. Those settings, and the image name, are in [Configuration](../reference/configuration.md) and [Images](../reference/images.md). The scrape names are in [Metrics](../reference/metrics.md).
 
-The next page is [Operate the engine](operate.md).
+The next page is [Make a model faster](faster-models.md).

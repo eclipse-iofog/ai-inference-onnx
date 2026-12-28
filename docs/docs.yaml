@@ -29,6 +29,7 @@ sections:
       - user-guide/edgelet-bind.md
       - user-guide/infer-nats.md
       - user-guide/dashboard.md
+      - user-guide/faster-models.md
       - user-guide/operate.md
   - title: Model repository and settings
     pages:
