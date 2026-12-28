@@ -75,7 +75,8 @@ type Config struct {
 	NATSServerURL string
 	// NATSCredsPath is the NATS credentials file. Empty means unset.
 	NATSCredsPath string
-	// NATSCAFile is the authority trusted for a TLS NATS server. Empty means unset.
+	// NATSCAFile is the authority trusted for a NATS server that uses TLS. Empty means unset.
+	// It is NATS_CA_FILE, or natsCAFile, or NATS_CA_PATH, in this order.
 	NATSCAFile string
 	// TLSEnabled is true when REST and gRPC present a certificate.
 	TLSEnabled bool
@@ -289,6 +290,10 @@ func applyEnv(cfg *Config) error {
 	applyTrimmedEnv(&cfg.NATSServerURL, "NATS_SERVER_URL")
 	applyTrimmedEnv(&cfg.NATSCredsPath, "NATS_CREDS_PATH")
 	applyNonEmptyEnv(&cfg.NATSCAFile, "NATS_CA_FILE")
+	if cfg.NATSCAFile == "" {
+		// The platform sets this variable. A setting of the operator comes first.
+		applyNonEmptyEnv(&cfg.NATSCAFile, "NATS_CA_PATH")
+	}
 	if err := applyBoolEnv(&cfg.TLSEnabled, "TLS_ENABLED"); err != nil {
 		return err
 	}

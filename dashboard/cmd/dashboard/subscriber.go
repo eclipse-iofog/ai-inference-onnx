@@ -98,8 +98,8 @@ func dialSubscriber(cfg config, snapshots *store.Store, logger *slog.Logger) (*s
 			logger.Info("nats connection closed")
 		}),
 	}
-	if secureURL(cfg.NATSServerURL) && cfg.NATSCAFile != "" {
-		opts = append(opts, trustedCA(cfg.NATSCAFile, logger))
+	if cfg.NATSCAFile != "" {
+		opts = append(opts, trustedCA(cfg.NATSCAFile, secureURL(cfg.NATSServerURL), logger))
 	}
 	conn, err := nats.Connect(cfg.NATSServerURL, opts...)
 	if err != nil {
@@ -186,13 +186,13 @@ func wipe(b []byte) {
 
 // trustedCA trusts the certificates in path for a TLS server.
 // The file is read on every TLS attempt, so a CA file that is missing at startup is picked up once it appears.
-// A plaintext server URL does not install this option and does not read the file.
-func trustedCA(path string, logger *slog.Logger) nats.Option {
+// Without only, the client uses TLS when the server requires it, and does not read the file otherwise.
+func trustedCA(path string, only bool, logger *slog.Logger) nats.Option {
 	return func(o *nats.Options) error {
 		if o.TLSConfig == nil {
 			o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 		}
-		o.Secure = true
+		o.Secure = o.Secure || only
 		o.RootCAsCB = func() (*x509.CertPool, error) {
 			pemBytes, err := os.ReadFile(path) // #nosec G304 -- paths are configured, not taken from a request
 			if err == nil {

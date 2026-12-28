@@ -282,8 +282,8 @@ func TestSubscriberUsesClientRetry(t *testing.T) {
 	if opts.CustomReconnectDelayCB != nil {
 		t.Fatal("a custom delay replaces the client backoff")
 	}
-	if opts.RootCAsCB != nil || opts.Secure {
-		t.Fatal("plaintext server was configured for TLS")
+	if opts.Secure {
+		t.Fatal("nats:// insists on TLS")
 	}
 	if sub.status() != page.ConnectionDown {
 		t.Fatalf("status %v", sub.status())
@@ -303,8 +303,19 @@ func TestSubscriberUsesClientRetry(t *testing.T) {
 	}
 }
 
+// TestMissingCAFileRetries has a server that requires TLS. A nats:// URL follows it.
 func TestMissingCAFileRetries(t *testing.T) {
 	t.Parallel()
+	for _, scheme := range []string{"tls", "nats"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+			missingCARetries(t, scheme)
+		})
+	}
+}
+
+func missingCARetries(t *testing.T, scheme string) {
+	t.Helper()
 	leaf := mintCert(t, nil, certKindCA)
 	serverCert := mintCert(t, &leaf, certKindServer)
 	pair, err := tls.X509KeyPair(serverCert.certPEM, serverCert.keyPEM)
@@ -326,7 +337,7 @@ func TestMissingCAFileRetries(t *testing.T) {
 	caPath := filepath.Join(t.TempDir(), "ca.pem")
 	var logs lockedBuf
 	sub, err := dialSubscriber(config{
-		NATSServerURL: fmt.Sprintf("tls://127.0.0.1:%d", serverPort(t, srv)),
+		NATSServerURL: fmt.Sprintf("%s://127.0.0.1:%d", scheme, serverPort(t, srv)),
 		NATSCredsPath: creds,
 		NATSCAFile:    caPath,
 	}, store.New(nil), newLogger(&logs, "info"))

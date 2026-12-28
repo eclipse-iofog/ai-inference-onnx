@@ -41,6 +41,10 @@ spec:
     env:
       - key: AUTH_MODE
         value: edgelet
+      # The CA of the NATS server, for nodes where the server requires TLS. Versions after 0.1.1 read NATS_CA_PATH and do not need it.
+      # Without this file, the setting has no effect.
+      - key: SSL_CERT_FILE
+        value: /etc/nats/ca/ca.crt
       # One thread for each run is the default. More threads can answer one caller faster when the model is large.
       # They slow down a small model such as turbofan-rul, and other models that run at the same time.
       # - key: INTRA_OP_THREADS
@@ -83,6 +87,11 @@ spec:
   container:
     runAsUser: "10001"
     runAsGroup: "10001"
+    env:
+      # The CA of the NATS server, for nodes where the server requires TLS. Versions after 0.1.1 read NATS_CA_PATH and do not need it.
+      # Without this file, the setting has no effect.
+      - key: SSL_CERT_FILE
+        value: /etc/nats/ca/ca.crt
     ports:
       - internal: 8080
         external: 8080

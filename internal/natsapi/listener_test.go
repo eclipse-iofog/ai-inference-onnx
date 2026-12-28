@@ -180,8 +180,8 @@ func TestListenerPlainURLDoesNotReadCAFile(t *testing.T) {
 	if got := logged(t, logs, "WARN", caMessage); len(got) != 0 {
 		t.Fatalf("nats:// read the CA file: %+v", got)
 	}
-	if l.conn.Opts.RootCAsCB != nil || l.conn.Opts.Secure {
-		t.Fatal("nats:// was configured for TLS")
+	if l.conn.Opts.Secure {
+		t.Fatal("nats:// insists on TLS")
 	}
 	wantStatus(t, request(t, connect(t, srv.ClientURL()), "inference.v2.health.live", nil, nil), 200)
 }
@@ -209,6 +209,42 @@ func TestListenerTLSTrustsCAFile(t *testing.T) {
 	t.Cleanup(client.Close)
 	wantStatus(t, request(t, client, "inference.v2.health.live", nil, nil), 200)
 	assertLogOmits(t, logs, string(files.caPEM), "BEGIN CERTIFICATE", userJWT, seed)
+}
+
+// TestListenerPlainURLFollowsTheServer has a nats:// URL and a server that requires TLS, and then replaces it by a plaintext one.
+func TestListenerPlainURLFollowsTheServer(t *testing.T) {
+	files := newTLSFiles(t)
+	srv := runServer(t, files.serverOptions())
+	port := serverPort(t, srv)
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	writeFile(t, caPath, files.caPEM)
+	path := credsPath(t)
+	writeCredentials(t, path)
+
+	url := fmt.Sprintf("nats://127.0.0.1:%d", port)
+	l, _ := listen(t, ListenerConfig{URL: url, CredsPath: path, CAFile: caPath})
+	waitFor(t, "connected over TLS", l.Connected)
+	if state, err := l.conn.TLSConnectionState(); err != nil || !state.HandshakeComplete {
+		t.Fatalf("connection is not TLS: %v", err)
+	}
+
+	srv.Shutdown()
+	srv.WaitForShutdown()
+	runServer(t, plainServerOptions(port))
+	waitFor(t, "connected to the plaintext server", func() bool {
+		if !l.Connected() {
+			return false
+		}
+		_, err := l.conn.TLSConnectionState()
+		return err != nil
+	})
+
+	// A tls:// URL never accepts that server.
+	strict, _ := listen(t, ListenerConfig{URL: fmt.Sprintf("tls://127.0.0.1:%d", port), CredsPath: path, CAFile: caPath})
+	time.Sleep(200 * time.Millisecond)
+	if strict.Connected() {
+		t.Fatal("tls:// connected without TLS")
+	}
 }
 
 func TestListenerTLSRetriesAMissingCAFile(t *testing.T) {

@@ -24,7 +24,7 @@ Listeners bind all interfaces. REST listens on 8000, gRPC on 8001, and metrics o
 | `apiGroupPrefix` | `API_GROUP_PREFIX` | unset. See [API group](#api-group) |
 | `natsServerUrl` | `NATS_SERVER_URL` | unset, and NATS stays off |
 | `natsCredsPath` | `NATS_CREDS_PATH` | unset, and NATS stays off |
-| `natsCAFile` | `NATS_CA_FILE` | unset. An empty value counts as unset |
+| `natsCAFile` | `NATS_CA_FILE` | unset, and then `NATS_CA_PATH`, which the platform sets. An empty value counts as unset |
 | `tlsEnabled` | `TLS_ENABLED` | `false` |
 | `tlsCert` | `TLS_CERT` | unset. Required when TLS is enabled |
 | `tlsKey` | `TLS_KEY` | unset. Required when TLS is enabled |
@@ -86,7 +86,15 @@ One gRPC connection may have 100 calls open. A client library waits when it reac
 
 ## NATS CA
 
-`natsCAFile` is unset by default. An empty value counts as unset. `nats://` does not read it. `tls://` uses it as the CA the engine trusts. When the path is unset, `tls://` uses the system trust store. A missing CA file on `tls://` retries and does not exit. This file is the CA for the NATS client. It is separate from the certificate REST and gRPC present.
+`natsCAFile` is the CA that the engine and the dashboard trust when the NATS connection uses TLS. The dashboard reads only the variables. The first of these that is not empty applies:
+
+1. `NATS_CA_FILE`
+2. `natsCAFile` in the config file
+3. `NATS_CA_PATH`. The platform sets it when `natsAccess` is `true`, also where the server does not use TLS
+
+Without all three, the system trust store applies. A CA file replaces the system trust store for this connection.
+
+The URL decides whether TLS is required. With `tls://`, the client accepts only TLS. With `nats://`, it uses TLS when the server requires it, and connects without TLS otherwise. It then does not read the CA file. When one URL in a list is `tls://`, all of them require TLS. A missing CA file on a TLS connection retries and does not exit. This file is the CA for the NATS client. It is separate from the certificate REST and gRPC present.
 
 ## Logging
 
