@@ -24,6 +24,8 @@ type Request struct {
 	Inputs []Tensor
 	// Outputs are the outputs to return, in the order the response lists them.
 	Outputs []RequestedOutput
+	// Revision is the signature revision the request was decoded against.
+	Revision uint64
 }
 
 // RequestedOutput is one output the response returns.
@@ -71,7 +73,7 @@ func decodeDocument(sig Signature, doc, suffix []byte, framed bool, hold *Hold) 
 	if !ok {
 		return nil, invalidf("request body must be a JSON object")
 	}
-	req := &Request{}
+	req := &Request{Revision: sig.Revision}
 	if raw := top["id"]; !absent(raw) {
 		if req.ID, ok = jsonString(raw); !ok {
 			return nil, invalidf("request id must be a string")

@@ -110,6 +110,6 @@ curl -sS -X POST http://127.0.0.1:8000/v2/repository/index \
   -d '{}'
 ```
 
-The response is a JSON array. Each row has `name`, `version` when a version was selected, `state`, and `reason`. `reason` is empty when `state` is `READY`. `{"ready": true}` keeps only rows that can serve. An empty body is 400. `GET /v2/models` hides a directory that selected no version. The index shows it, which is how you read `no ONNX model in directory` and the other load reasons.
+The response is a JSON array. Each row has `name`, `version` when a version was selected, `state`, and `reason`. `reason` is empty when `state` is `READY`, unless a new file could not load and the old model still serves. `{"ready": true}` keeps only rows that can serve. An empty body is 400. `GET /v2/models` hides a directory that selected no version. The index shows it, which is how you read `no ONNX model in directory` and the other load reasons.
 
 The next page is [Choose the ONNX file](choose-onnx-file.md). The first infer is [Call infer on REST](infer-rest.md), after the model file and the scheduler.

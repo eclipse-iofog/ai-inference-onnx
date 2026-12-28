@@ -35,6 +35,9 @@ type Model struct {
 	Available bool
 	// Reason explains why the directory is unavailable. It is empty when Available is true.
 	Reason string
+	// Withdrawn is true when the directory has no model file, or the version policy selects none.
+	// That is a decision to stop serving the model and not a broken file.
+	Withdrawn bool
 	// Versions are the ONNX files the version policy kept, highest version first.
 	Versions []Version
 	// MaxBatchSize is the batch cap from the model file, including 0.
@@ -139,11 +142,13 @@ func resolveChild(root, name string) Model {
 	versions, reason := collectVersions(dir, parsed.DefaultModelFilename)
 	if reason != "" {
 		model.Reason = reason
+		model.Withdrawn = reason == reasonNoONNX
 		return model
 	}
 	selected, reason := applyPolicy(versions, parsed.VersionPolicy)
 	if reason != "" {
 		model.Reason = reason
+		model.Withdrawn = reason == reasonNoneSelected
 		return model
 	}
 	model.Available = true

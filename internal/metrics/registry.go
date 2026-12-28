@@ -25,6 +25,7 @@ const (
 	nameWaiting = "inference_queue_duration_us"
 	nameCompute = "inference_compute_infer_duration_us"
 	nameReady   = "inference_model_ready"
+	nameReload  = "inference_model_reload_failure"
 
 	nameResident = "process_resident_memory_bytes"
 	helpResident = "Resident memory size in bytes."
@@ -41,6 +42,7 @@ type spec struct {
 
 var (
 	labelsModelVersion = []string{"model", "version"}
+	labelsModel        = []string{"model"}
 	labelsFailure      = []string{"model", "version", "reason"}
 
 	inferenceSpecs = []spec{
@@ -53,25 +55,29 @@ var (
 		{name: nameWaiting, help: "Cumulative time waiting to run, in microseconds.", kind: dto.MetricType_COUNTER, labels: labelsModelVersion},
 		{name: nameCompute, help: "Cumulative run time in microseconds.", kind: dto.MetricType_COUNTER, labels: labelsModelVersion},
 		{name: nameReady, help: "1 when the model version can run.", kind: dto.MetricType_GAUGE, labels: labelsModelVersion},
+		{name: nameReload, help: "New model files that could not be loaded while the old model kept serving.", kind: dto.MetricType_COUNTER, labels: labelsModel},
 	}
 )
 
 // Registry holds the inference series and the process series.
 // Record, SetPending, SetState, Observe, Remove, Snapshot, and ServeHTTP may run together.
 type Registry struct {
-	prom     *prometheus.Registry
-	success  *prometheus.CounterVec
-	failure  *prometheus.CounterVec
-	count    *prometheus.CounterVec
-	executed *prometheus.CounterVec
-	pending  *prometheus.GaugeVec
-	elapsed  *prometheus.CounterVec
-	waiting  *prometheus.CounterVec
-	compute  *prometheus.CounterVec
-	ready    *prometheus.GaugeVec
+	prom          *prometheus.Registry
+	success       *prometheus.CounterVec
+	failure       *prometheus.CounterVec
+	count         *prometheus.CounterVec
+	executed      *prometheus.CounterVec
+	pending       *prometheus.GaugeVec
+	elapsed       *prometheus.CounterVec
+	waiting       *prometheus.CounterVec
+	compute       *prometheus.CounterVec
+	ready         *prometheus.GaugeVec
+	reloadFailure *prometheus.CounterVec
 
 	mu    sync.Mutex
 	known map[versionKey]ModelState
+	// reloads is the highest total of failed replacements seen for each model.
+	reloads map[string]uint64
 }
 
 type versionKey struct {
@@ -92,6 +98,7 @@ func New() *Registry {
 	r.waiting = registerCounter(prom, findSpec(nameWaiting))
 	r.compute = registerCounter(prom, findSpec(nameCompute))
 	r.ready = registerGauge(prom, findSpec(nameReady))
+	r.reloadFailure = registerCounter(prom, findSpec(nameReload))
 	prom.MustRegister(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return r
 }

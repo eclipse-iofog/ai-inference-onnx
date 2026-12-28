@@ -18,22 +18,39 @@ import (
 // A context that is already canceled returns the context error and does not call the runtime.
 // Output bytes are a copy in a pooled buffer. Input and output tensors are closed before Run returns.
 func (r *Repository) Run(ctx context.Context, name, version string, inputs []Input) ([]Output, error) {
+	return r.RunRevision(ctx, name, version, 0, inputs)
+}
+
+// RunRevision is Run for inputs that were decoded against one signature revision. See AdmitRevision.
+func (r *Repository) RunRevision(ctx context.Context, name, version string, revision uint64, inputs []Input) ([]Output, error) {
 	if r == nil {
 		return nil, errors.New("model was not found")
 	}
-	admission := r.Admit(name, version)
-	if !admission.Proceed() {
-		return nil, &StatusError{Status: admission.Status, Reason: admission.Reason}
+	for {
+		admission := r.AdmitRevision(name, version, revision)
+		if !admission.Proceed() {
+			return nil, &StatusError{Status: admission.Status, Reason: admission.Reason}
+		}
+		r.mu.Lock()
+		var chosen *versionSession
+		if item := r.models[name]; item != nil {
+			chosen, _ = item.lookup(admission.Version)
+		}
+		if chosen == nil || (revision != 0 && chosen.revision != revision) {
+			r.mu.Unlock()
+			continue
+		}
+		r.mu.Unlock()
+		outputs, err := chosen.execute(ctx, r.pool, inputs)
+		if errors.Is(err, errSessionClosed) {
+			// The model was replaced while this call waited for the slot.
+			continue
+		}
+		return outputs, err
 	}
-	r.mu.Lock()
-	item := r.models[name]
-	chosen, ok := item.lookup(admission.Version)
-	r.mu.Unlock()
-	if !ok {
-		return nil, &StatusError{Status: StatusMissing, Reason: fmt.Sprintf("version %q was not found", version)}
-	}
-	return chosen.execute(ctx, r.pool, inputs)
 }
+
+var errSessionClosed = errors.New("model session is closed")
 
 func (v *versionSession) execute(ctx context.Context, pool *Pool, inputs []Input) ([]Output, error) {
 	v.slot.Lock()
@@ -42,7 +59,7 @@ func (v *versionSession) execute(ctx context.Context, pool *Pool, inputs []Input
 		return nil, err
 	}
 	if v.session == nil {
-		return nil, errors.New("model session is closed")
+		return nil, errSessionClosed
 	}
 	tensors, pooled, backing, err := bindInputs(pool, v.inputs, inputs)
 	if err != nil {

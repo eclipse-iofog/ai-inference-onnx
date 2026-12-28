@@ -13,6 +13,7 @@ import (
 
 // inferQueues keeps one queue for each model version.
 // The queue uses the batch size and delay recorded for that version.
+// When these or the inputs and outputs change, a new queue takes over and the old one runs empty.
 type inferQueues struct {
 	mu           sync.Mutex
 	items        map[batch.Key]*versionQueue
@@ -21,8 +22,8 @@ type inferQueues struct {
 	pool         batch.Pool
 	logger       *slog.Logger
 	clock        batch.Clock
-	slot         func(name, version string) batch.Slot
-	admit        func(name, version string) error
+	slot         func(name, version string, revision uint64) batch.Slot
+	admit        func(name, version string, revision uint64) error
 	recorder     batch.Recorder
 	settings     func(name, version string) (maxBatch int, delay time.Duration, ok bool)
 }
@@ -31,22 +32,49 @@ type versionQueue struct {
 	batcher  *batch.Batcher
 	maxBatch int
 	delay    time.Duration
+	revision uint64
+	waiting  *waitingTotal
+}
+
+// waitingTotal is how many requests of one version wait, in the current queue and in older ones that run empty.
+type waitingTotal struct {
+	mu    sync.Mutex
+	total uint64
+}
+
+// queueRecorder reports the waiting requests of one queue as part of the version's total.
+type queueRecorder struct {
+	batch.Recorder
+	waiting *waitingTotal
+	last    uint64
+}
+
+func (r *queueRecorder) SetPending(model, version string, waiting uint64) {
+	r.waiting.mu.Lock()
+	defer r.waiting.mu.Unlock()
+	r.waiting.total += waiting - r.last
+	r.last = waiting
+	r.Recorder.SetPending(model, version, r.waiting.total)
 }
 
 func (q *inferQueues) submit(ctx context.Context, name, version string, req *batch.Request) (*batch.Reply, error) {
 	if q == nil {
 		return nil, batch.NotFound(fmt.Sprintf("model %q was not found", name))
 	}
-	b, err := q.batcher(name, version)
+	var revision uint64
+	if req != nil {
+		revision = req.Revision
+	}
+	b, err := q.batcher(name, version, revision)
 	if err != nil {
 		return nil, err
 	}
 	return b.Infer(ctx, req)
 }
 
-func (q *inferQueues) batcher(name, version string) (*batch.Batcher, error) {
+func (q *inferQueues) batcher(name, version string, revision uint64) (*batch.Batcher, error) {
 	if q.admit != nil {
-		if err := q.admit(name, version); err != nil {
+		if err := q.admit(name, version, revision); err != nil {
 			return nil, err
 		}
 	}
@@ -57,16 +85,24 @@ func (q *inferQueues) batcher(name, version string) (*batch.Batcher, error) {
 	key := batch.Key{Model: name, Version: version}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if item := q.items[key]; item != nil && item.maxBatch == maxBatch && item.delay == delay {
+	if item := q.items[key]; item != nil && item.maxBatch == maxBatch && item.delay == delay && item.revision == revision {
 		return item.batcher, nil
 	}
 	var slot batch.Slot
 	if q.slot != nil {
-		slot = q.slot(name, version)
+		slot = q.slot(name, version, revision)
 	}
 	var admit func() error
 	if q.admit != nil {
-		admit = func() error { return q.admit(name, version) }
+		admit = func() error { return q.admit(name, version, revision) }
+	}
+	waiting := &waitingTotal{}
+	if item := q.items[key]; item != nil {
+		waiting = item.waiting
+	}
+	var recorder batch.Recorder
+	if q.recorder != nil {
+		recorder = &queueRecorder{Recorder: q.recorder, waiting: waiting}
 	}
 	created, err := batch.New(batch.Config{
 		Key:          key,
@@ -78,7 +114,7 @@ func (q *inferQueues) batcher(name, version string) (*batch.Batcher, error) {
 		Clock:        q.clock,
 		Slot:         slot,
 		Logger:       q.logger,
-		Recorder:     q.recorder,
+		Recorder:     recorder,
 	})
 	if err != nil {
 		return nil, err
@@ -86,7 +122,7 @@ func (q *inferQueues) batcher(name, version string) (*batch.Batcher, error) {
 	if q.items == nil {
 		q.items = make(map[batch.Key]*versionQueue)
 	}
-	q.items[key] = &versionQueue{batcher: created, maxBatch: maxBatch, delay: delay}
+	q.items[key] = &versionQueue{batcher: created, maxBatch: maxBatch, delay: delay, revision: revision, waiting: waiting}
 	return created, nil
 }
 

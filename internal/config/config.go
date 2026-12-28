@@ -42,6 +42,13 @@ const (
 	serverIDBytes          = 16
 )
 
+const (
+	// ReloadLoadFirst opens the new model while the old one serves, and then switches.
+	ReloadLoadFirst = "load-first"
+	// ReloadCloseFirst closes the old model before the new one is opened, so only one is in memory.
+	ReloadCloseFirst = "close-first"
+)
+
 // Config is the server settings after defaults, the YAML file, and the environment are applied.
 type Config struct {
 	// ModelsPath is the model repository root.
@@ -89,6 +96,8 @@ type Config struct {
 	// MaxInflightBytes is the limit on the request bytes that all callers hold together.
 	// Load sets it to four times MaxPayloadBytes when it is not configured.
 	MaxInflightBytes int
+	// ModelReload is ReloadLoadFirst or ReloadCloseFirst.
+	ModelReload string
 	// QueueCapacity is the per-model queue limit.
 	QueueCapacity int
 	// BatchDelayMicroseconds is how long a short queue waits before it runs.
@@ -132,6 +141,7 @@ type fileConfig struct {
 	MaxPayloadBytes        *int    `yaml:"maxPayloadBytes"`
 	MaxInflightBytes       *int    `yaml:"maxInflightBytes"`
 	QueueCapacity          *int    `yaml:"queueCapacity"`
+	ModelReload            *string `yaml:"modelReload"`
 	BatchDelayMicroseconds *int    `yaml:"batchDelayMicroseconds"`
 	MetricsInterval        *string `yaml:"metricsInterval"`
 	ServerID               *string `yaml:"serverId"`
@@ -181,6 +191,7 @@ func defaults() Config {
 		MaxPayloadBytes:  defaultMaxPayloadBytes,
 		MaxInflightBytes: unsetInflightBytes,
 		QueueCapacity:    defaultQueueCapacity,
+		ModelReload:      ReloadLoadFirst,
 		MetricsInterval:  defaultMetricsInterval,
 		LogLevel:         defaultLogLevel,
 	}
@@ -233,6 +244,7 @@ func applyFile(cfg *Config) (string, bool, error) {
 	setInt(&cfg.MaxPayloadBytes, file.MaxPayloadBytes)
 	setInt(&cfg.MaxInflightBytes, file.MaxInflightBytes)
 	setInt(&cfg.QueueCapacity, file.QueueCapacity)
+	setNonEmpty(&cfg.ModelReload, file.ModelReload)
 	setInt(&cfg.BatchDelayMicroseconds, file.BatchDelayMicroseconds)
 	if file.MetricsInterval != nil {
 		interval, parseErr := time.ParseDuration(strings.TrimSpace(*file.MetricsInterval))
@@ -280,6 +292,7 @@ func applyEnv(cfg *Config) error {
 	applyTrimmedEnv(&cfg.TLSKey, "TLS_KEY")
 	applyTrimmedEnv(&cfg.TLSCA, "TLS_CA")
 	applyNonEmptyEnv(&cfg.LogLevel, "LOG_LEVEL")
+	applyNonEmptyEnv(&cfg.ModelReload, "MODEL_RELOAD")
 	if err := applyIntEnv(&cfg.IntraOpThreads, "INTRA_OP_THREADS"); err != nil {
 		return err
 	}
@@ -327,6 +340,9 @@ func validate(cfg *Config) error {
 	if err := validateLogLevel(cfg); err != nil {
 		return err
 	}
+	if err := validateModelReload(cfg); err != nil {
+		return err
+	}
 	return validateTLS(*cfg)
 }
 
@@ -358,6 +374,16 @@ func validateLogLevel(cfg *Config) error {
 		return nil
 	default:
 		return fmt.Errorf("log level %q is not supported", cfg.LogLevel)
+	}
+}
+
+func validateModelReload(cfg *Config) error {
+	switch canonical := strings.ToLower(cfg.ModelReload); canonical {
+	case ReloadLoadFirst, ReloadCloseFirst:
+		cfg.ModelReload = canonical
+		return nil
+	default:
+		return fmt.Errorf("model reload %q is not supported, use %s or %s", cfg.ModelReload, ReloadLoadFirst, ReloadCloseFirst)
 	}
 }
 

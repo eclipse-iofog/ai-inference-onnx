@@ -81,7 +81,8 @@ func DecodeRaw(sig Signature, body []byte) (*Request, error) {
 		outputs[i] = RequestedOutput{Name: o.Name, Datatype: o.Datatype, Binary: true}
 	}
 	return &Request{
-		Inputs:  []Tensor{{Name: spec.Name, Datatype: spec.Datatype, Shape: shape, Data: body[:len(body):len(body)]}},
-		Outputs: outputs,
+		Revision: sig.Revision,
+		Inputs:   []Tensor{{Name: spec.Name, Datatype: spec.Datatype, Shape: shape, Data: body[:len(body):len(body)]}},
+		Outputs:  outputs,
 	}, nil
 }

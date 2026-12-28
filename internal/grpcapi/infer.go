@@ -134,6 +134,7 @@ func decodeInfer(sig batch.Signature, req *openinference.ModelInferRequest, payl
 		return nil, err
 	}
 	return &batch.Request{
+		Revision:   sig.Revision,
 		ID:         req.GetId(),
 		Parameters: params,
 		Inputs:     inputs,

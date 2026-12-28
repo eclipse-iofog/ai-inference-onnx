@@ -58,6 +58,7 @@ The error body is `{"error":"..."}`. It does not echo token claims.
 | 408 | The body arrived too slowly (`request body did not arrive in time`) | Yes, on a faster connection |
 | 500 | The run did not finish. The text starts with `model run failed` | Read the text. The same tensor fails again when the runtime rejected it |
 | 503 | The model is `LOADING` (`model is loading`), the queue is full (`request queue for this model is full`), or all callers together hold too many bytes (`server is busy with other requests`) | Yes |
+| 503 | The model was replaced by one with other inputs, outputs, or another version while the call waited (`model was replaced, send the request again`) | Yes, after you read the signature again |
 | 503 | The model is `UNAVAILABLE`. The text is the load reason | Only after the model is fixed |
 | 504 | The queue timeout elapsed (`request timeout elapsed while waiting in the queue`), or the call deadline elapsed | Yes, or send a larger `timeout` |
 

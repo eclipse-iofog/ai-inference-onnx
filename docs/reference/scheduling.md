@@ -35,6 +35,6 @@ A delay of 0 runs the formed batch immediately. A full batch runs immediately. A
 
 `priority` is accepted and does not change the order. Preferred batch sizes, priority levels, and preserve-ordering in `dynamic_batching` are unused.
 
-A request inside the slot runs to completion. The timeout applies to the wait. A reload does not move a waiting request onto the new session. Those callers receive 503.
+A request inside the slot runs to completion. The timeout applies to the wait. When the model is replaced, a waiting request runs on the new one if its inputs and outputs are the same. Otherwise, and with `modelReload: close-first`, the caller receives 503.
 
 `inference_count` adds the batch size. `inference_exec_count` adds one per batch that ran. `inference_pending_request_count` is the number of requests waiting on the slot. The names are in [Metrics](metrics.md).

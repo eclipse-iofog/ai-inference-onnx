@@ -55,6 +55,7 @@ func logStart(logger *slog.Logger, cfg config.Config) {
 		"tls", cfg.TLSEnabled,
 		"models_path", cfg.ModelsPath,
 		"knowledge_path", cfg.KnowledgePath,
+		"model_reload", cfg.ModelReload,
 		"queue_capacity", cfg.QueueCapacity,
 		"max_payload_bytes", cfg.MaxPayloadBytes,
 		"max_inflight_bytes", cfg.MaxInflightBytes,
@@ -68,13 +69,15 @@ func logStart(logger *slog.Logger, cfg config.Config) {
 
 // logModelState records a model state that has already been stored.
 // Ready and the start of a load are info. Unavailable is warn and includes the load reason.
+// Ready with a reason is warn too: the new files could not be loaded and the old model still serves.
 func logModelState(logger *slog.Logger, name string, state session.State, models []session.CatalogModel) {
 	if logger == nil {
 		return
 	}
 	attrs := []any{"model", name, "state", string(state)}
-	if state == session.Unavailable {
-		if reason := modelReason(name, models); reason != "" {
+	reason := modelReason(name, models)
+	if state == session.Unavailable || (state == session.Ready && reason != "") {
+		if reason != "" {
 			attrs = append(attrs, "reason", reason)
 		}
 		logger.Warn("model", attrs...)

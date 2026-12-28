@@ -32,7 +32,7 @@ The engine reads the signature from the `.onnx` file: each input and output has 
 | State | Meaning | Infer |
 |---|---|---|
 | `READY` | A session is open and the model can run | The call runs |
-| `LOADING` | The model waits for its session, at the start or during a reload | 503 with `model is loading`. Retry |
+| `LOADING` | The model waits for its session, at the start or during a reload that closes the old model first | 503 with `model is loading`. Retry |
 | `UNAVAILABLE` | The directory is known and cannot run | 503 with the load reason. Retrying helps only after the model is fixed. The repository index carries the same `reason` |
 
 There is no `UNLOADING` state.

@@ -43,7 +43,7 @@ Model metadata, model ready, and infer also accept `/versions/{version}`. Omit t
 }
 ```
 
-States are `READY`, `LOADING`, and `UNAVAILABLE`. `reason` is set when the state is not `READY`. There is no `UNLOADING` state.
+States are `READY`, `LOADING`, and `UNAVAILABLE`. `reason` is set when the state is not `READY`. It is also set on a `READY` model when new files could not load and the old model still serves. There is no `UNLOADING` state.
 
 Server metadata `name` is the [server id](configuration.md). `version` is the engine version linked into the image, or `dev` when the binary was built without one. The extensions are `binary_tensor_data`, `model_repository`, `parameters`, and `schedule_policy`, then `execution_providers:` and `ort_version:`. `execution_providers:` lists the providers this process appended, in that order, separated by commas. A CPU image is `execution_providers:CPUExecutionProvider`. A TensorRT image is `execution_providers:TensorrtExecutionProvider,CUDAExecutionProvider`. `ort_version:` is the ONNX Runtime version of the loaded library, for example `ort_version:{{ONNX_RUNTIME_VERSION}}`. Both values are empty after the colon when that library did not load. gRPC and NATS return the same extensions. It does not advertise unloading dependents. Load and unload are not available, because the platform places and replaces the files.
 
@@ -73,7 +73,7 @@ The response carries `model_version` `"1"` and output `C`:
 
 `sequence_id`, `sequence_start`, and `sequence_end` are 400. There is no sequence batcher. Ignoring those keys would run a sequence request as a stateless one. `timeout` is an integer in microseconds. `0` means the queue does not expire the request. A non-zero timeout that elapses while the request is still waiting is 504. The queue and the batch rules are in [Scheduling](scheduling.md). Any other parameter key is accepted and ignored, and it is not echoed.
 
-A model that is `LOADING` or `UNAVAILABLE`, or a full queue, is 503. The error text of an `UNAVAILABLE` model is its load reason. A request that does not fit in `maxInflightBytes` is 503 with `Retry-After: 1`. A body that arrives too slowly is 408. Both limits are in [Configuration](configuration.md#request-limits). An unknown model or version is 404.
+A model that is `LOADING` or `UNAVAILABLE`, or a full queue, is 503. So is a call that waited while its model was replaced by one with other inputs or outputs. The error text of an `UNAVAILABLE` model is its load reason. A request that does not fit in `maxInflightBytes` is 503 with `Retry-After: 1`. A body that arrives too slowly is 408. Both limits are in [Configuration](configuration.md#request-limits). An unknown model or version is 404.
 
 ## Load
 

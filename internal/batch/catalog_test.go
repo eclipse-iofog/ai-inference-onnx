@@ -56,7 +56,7 @@ func TestIndex(t *testing.T) {
 		{
 			Name:     "add",
 			State:    StateReady,
-			Reason:   "should be cleared",
+			Reason:   "new file could not be loaded",
 			Versions: []ModelVersion{{Version: "1"}},
 		},
 	}
@@ -65,7 +65,7 @@ func TestIndex(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 	want := []IndexEntry{
-		{Name: "add", Version: "1", State: StateReady, Reason: ""},
+		{Name: "add", Version: "1", State: StateReady, Reason: "new file could not be loaded"},
 		{Name: "plain", State: StateUnavailable, Reason: "no ONNX model in directory"},
 		{Name: "zeta", Version: "2", State: StateLoading, Reason: "model is loading"},
 		{Name: "zeta", Version: "10", State: StateLoading, Reason: "model is loading"},
@@ -98,12 +98,12 @@ func TestIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason, ok := readyFields["reason"].(string)
-	if !ok || reason != "" {
+	if !ok || reason != "new file could not be loaded" {
 		t.Fatalf("ready reason %v body %s", readyFields["reason"], readyBody)
 	}
 
 	ready := Index(directories, true)
-	if len(ready) != 1 || ready[0].Name != "add" || ready[0].State != StateReady || ready[0].Reason != "" {
+	if len(ready) != 1 || ready[0].Name != "add" || ready[0].State != StateReady || ready[0].Reason != "new file could not be loaded" {
 		t.Fatalf("ready rows %+v", ready)
 	}
 	if Index(nil, false) == nil || len(Index(nil, true)) != 0 {

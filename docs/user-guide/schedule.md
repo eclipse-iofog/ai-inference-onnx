@@ -41,13 +41,14 @@ A delay above 0 waits, measured from the oldest request in the batch, until the 
 | All callers together hold `MAX_INFLIGHT_BYTES` of requests | 503 | Retry after 1 second |
 | `timeout` microseconds elapse while the request is still waiting | 504 | Retry, or raise the timeout |
 | The model is `LOADING` | 503 | Retry after the load finishes |
+| The model was replaced by a different one while the request waited | 503 | Read the signature again, then retry |
 | The model is `UNAVAILABLE` | 503 | Fix the model. The text is the load reason. Retrying fails until then |
 | The tensor does not match the signature | 400 | Change the request. Retrying the same body fails again |
 | The model name or version is unknown | 404 | Fix the name or the version |
 
 `timeout` is a request parameter, an integer in microseconds. `0`, and an omitted timeout, mean the queue does not expire the request. A request that has entered the slot runs to completion. The timeout applies to the wait, not to the ONNX Runtime run.
 
-A reload does not move a waiting request onto the new session. Those callers receive 503 and retry. The batch that was already inside the slot finishes on the old session.
+When the model is replaced, a waiting request runs on the new one if its inputs and outputs are the same. Otherwise, and when `MODEL_RELOAD` is `close-first`, the caller receives 503 and retries. The batch that was already inside the slot finishes on the old session.
 
 ## Threads and the payload
 
