@@ -94,7 +94,7 @@ test-runtime: ## Tests that load a session. ORT_LIB_PATH names the ONNX Runtime 
 	@test -f "$(ORT_LIB_PATH)" || { echo "ORT_LIB_PATH must name the ONNX Runtime shared library file" >&2; exit 1; }
 	CGO_ENABLED=1 go test -race -count=1 $(ENGINE_RUNTIME_PKGS)
 
-bench: ## Benchmarks for tensor decoding, encoding, and one session run. Needs ORT_LIB_PATH
+bench: ## Benchmarks for tensor decoding, encoding, tensor buffers, and one session run. Needs ORT_LIB_PATH
 	@test -f "$(ORT_LIB_PATH)" || { echo "ORT_LIB_PATH must name the ONNX Runtime shared library file" >&2; exit 1; }
 	CGO_ENABLED=1 go test -run '^$$' -bench . -benchmem -count=3 ./internal/batch/ ./internal/session/
 

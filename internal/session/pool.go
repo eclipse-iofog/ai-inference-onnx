@@ -12,7 +12,6 @@ const (
 
 	size4KiB  = 4 << 10
 	size64KiB = 64 << 10
-	size1MiB  = 1 << 20
 
 	// maxIdle is how many unused buffers one size class retains.
 	maxIdle = 2
@@ -32,8 +31,10 @@ var newBytes = func(n int) []byte {
 }
 
 // Pool retains idle tensor buffers.
-// Classes are 4 KiB, 64 KiB, and 1 MiB, and the ceiling when that size is not already one of those.
-// A fixed class larger than the ceiling is not used. Each class keeps at most two idle buffers.
+// Classes are 4 KiB, 64 KiB, and each doubling of 64 KiB below the ceiling. The last class is the ceiling.
+// A tensor larger than 64 KiB takes a buffer of less than twice its size.
+// Clearing a new buffer much larger than its tensor costs more than copying the tensor.
+// Each class keeps at most two idle buffers, about four times the ceiling in all. The garbage collector frees unused ones.
 type Pool struct {
 	ceiling int
 	classes []class
@@ -69,17 +70,18 @@ func NewPool(ceiling int) (*Pool, error) {
 }
 
 func classesFor(ceiling int) []class {
-	fixed := []int{size4KiB, size64KiB, size1MiB}
-	sizes := make([]int, 0, len(fixed)+1)
-	for _, size := range fixed {
-		if size > ceiling {
+	var sizes []int
+	if size4KiB < ceiling {
+		sizes = append(sizes, size4KiB)
+	}
+	// The comparison with half of the ceiling keeps the doubling from overflowing.
+	for size := size64KiB; size < ceiling; size *= 2 {
+		sizes = append(sizes, size)
+		if size > ceiling/2 {
 			break
 		}
-		sizes = append(sizes, size)
 	}
-	if len(sizes) == 0 || sizes[len(sizes)-1] != ceiling {
-		sizes = append(sizes, ceiling)
-	}
+	sizes = append(sizes, ceiling)
 	classes := make([]class, len(sizes))
 	for i, size := range sizes {
 		classes[i].size = size
