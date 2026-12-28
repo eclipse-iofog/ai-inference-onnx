@@ -23,8 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Start:** The ports open before the models load. Live answers at once, ready is 200 when the first model can serve, and a call to a model that is still loading is 503. Files that change during that load are picked up right after it. A stop signal ends the process within seconds, also while a model is loading or reloading.
 - **gRPC:** A call without a valid credential is refused when its headers arrive, so the `auth` log line of that call no longer names the model. One connection may have 100 calls open. A message whose decoded size is more than twice `MAX_PAYLOAD_BYTES` is `INVALID_ARGUMENT`.
 - **JSON:** A JSON body is decoded without copying its inputs first. The numbers of a tensor are read directly from the body, which takes about half the time for an image and much less memory. A `parameters` object larger than 64 KiB is 400.
+- **Tensor buffers:** A tensor larger than 64 KiB takes a buffer of less than twice its size. Before, each tensor above 1 MiB took 32 MiB, or `MAX_PAYLOAD_BYTES`. Parallel calls with such tensors usually need less memory and less time.
 - **REST:** An infer reply has a `Content-Length`. A repository index body larger than 64 KiB is 400.
-- **CI:** The tests that load a session now run on amd64 and arm64 with the race detector, against the ONNX Runtime library from the engine image. `make test-runtime` runs them locally. `make bench` measures tensor decoding, encoding, and one session run, and CI prints the result in the job summary.
+- **CI:** The tests that load a session now run on amd64 and arm64 with the race detector, against the ONNX Runtime library from the engine image. `make test-runtime` runs them locally. `make bench` measures tensor decoding, encoding, tensor buffers, and one session run, and CI prints the result in the job summary.
 - **Threads:** With `INTRA_OP_THREADS` above 1 or `0`, a waiting thread stays awake for 200 microseconds instead of the longer default of ONNX Runtime. It takes fewer cores from other runs.
 
 ### Fixed
