@@ -7,20 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0-rc.1]
+
 ### Added
 
 - **Request limits:** `MAX_INFLIGHT_BYTES` (`maxInflightBytes`) limits the request bytes that all callers hold together on REST, gRPC and NATS. The default is four times `MAX_PAYLOAD_BYTES`, 128 MiB. A request that does not fit is 503 with `Retry-After: 1`, or `UNAVAILABLE` on gRPC. Health calls are never refused.
 - **Parallel runs:** On the CPU, a model version now runs several batches at the same time: by default the cores the container may use, divided by the threads of one run. The model is in memory once. Each active run needs its own working memory. `MODEL_PARALLEL_RUNS` (`modelParallelRuns`) sets the number, and `1` brings back one batch at a time. Accelerators keep one.
 - **Settings per model:** `config.pbtxt` sets the parallel runs with `instance_group.count` and the threads with the parameter `intra_op_thread_count`. The engine ignored both before, so check them in files that come from another server.
 - **Time limits:** A request body must arrive within 10 seconds plus 1 second for each 64 KiB, and a REST body may not pause for longer than 10 seconds. A slow REST body is 408. A gRPC caller has 40 seconds plus 1 second for each 64 KiB to read a reply, and then loses its connection. An idle REST or gRPC connection closes after 120 seconds. After a stop signal, open gRPC calls have 5 seconds to finish.
-- **Dashboard:** A new Overview page lists the engines and models that need attention, with the reason, and shows the request rate, the failures, and the time per request of all engines together. The lists of engines and models have a search and a filter.
 - **Metrics:** Histograms show how the request time, the queue time, the run time, and the batch size are spread, per model version. New gauges are the load time of each model version, the queue capacity, and the reserved request bytes with their limit. The existing series do not change.
-- **Dashboard:** The pages show the time within which 95% of the requests finish. The page of an engine also shows the room in each queue, the reserved request memory, and the load time of each model. The NATS snapshot has new fields for these values, and its schema is still 1. Older engines and older dashboards keep working, without the new values.
+- **NATS snapshot:** The snapshot has new fields for the spread of the request time, the load time of each model, the queue capacity, and the reserved request bytes with their limit. Its schema is still 1, and older dashboards keep working.
 - **Docs:** A new guide, Make a model faster, shows how to quantize a model to INT8, check its answers, and choose threads and batches.
 
 ### Changed
 
-- **Dashboard:** The pages have a new design, also for phones, and take new values without a reload. The Nodes page is gone, and `/nodes` leads to `/engines`. An engine that stops sending is shown as **No data** for 1 hour. Before, it disappeared after 30 seconds. Models are listed per version. The fonts are part of the image, and a content policy lets the pages load only their own files.
 - **Model replacement:** A changed model is loaded while the old one serves, and the engine then switches. Before, calls were refused with 503 during every replacement. When the new files cannot load, the old model keeps serving, the index shows `READY` with the `reason`, and `inference_model_reload_failure` counts it. Both models are in memory until the switch. `MODEL_RELOAD=close-first` (`modelReload`) keeps the old order for small devices.
 - **Unavailable models:** A call to a model that is `UNAVAILABLE` is now 503 on REST and NATS and `UNAVAILABLE` on gRPC. It was 400 and `FAILED_PRECONDITION`. A client that told the two states apart by the status must read the error text: `model is loading`, or the load reason. The reason that callers see names a file without its directory. The log has the full path.
 - **Start:** The ports open before the models load. Live answers at once, ready is 200 when the first model can serve, and a call to a model that is still loading is 503. Files that change during that load are picked up right after it. A stop signal ends the process within seconds, also while a model is loading or reloading.
@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tensor buffers:** A tensor larger than 64 KiB takes a buffer of less than twice its size. Before, each tensor above 1 MiB took 32 MiB, or `MAX_PAYLOAD_BYTES`. Parallel calls with such tensors usually need less memory and less time.
 - **REST:** An infer reply has a `Content-Length`. A repository index body larger than 64 KiB is 400.
 - **CI:** The tests that load a session now run on amd64 and arm64 with the race detector, against the ONNX Runtime library from the engine image. `make test-runtime` runs them locally. `make bench` measures tensor decoding, encoding, tensor buffers, and one session run, and CI prints the result in the job summary.
+- **Images:** The images on UBI 9 move from UBI 9.8 to 9.9, and the `golang:1.27.5-trixie` build image digest is refreshed.
 - **Threads:** With `INTRA_OP_THREADS` above 1 or `0`, a waiting thread stays awake for 200 microseconds instead of the longer default of ONNX Runtime. It takes fewer cores from other runs.
 
 ### Fixed
@@ -39,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Other types:** A model with an input or output that no request can carry, such as a sequence or a map, is `UNAVAILABLE` with a reason that names it. Before, it could be `READY` and every call was 500.
 - **Batches:** One request that the model rejects no longer fails the other requests in its batch. When a batch fails, each of its requests runs alone, and only the bad one gets the error. A model whose outputs cannot be split by request now answers too, without the speed of batches.
 - **Sample deployments:** The two samples in `test/deployment` use the released 0.1.1 images. With the release candidate they named before, the sample role gave no access to the engine, and both images had no `curl` for the health checks. The health check of the vision sample's dashboard now asks port 8080. The samples no longer set 4 threads for every model.
-- **NATS with TLS:** The engine and the dashboard now trust the CA in `NATS_CA_PATH`, which the platform sets, when `NATS_CA_FILE` and `natsCAFile` are not set. They also use the CA with a `nats://` URL when the server requires TLS. Before, that connection failed unless the system trusted the CA. A `nats://` server without TLS still works. The sample deployments set `SSL_CERT_FILE`, because version 0.1.1 needs it for such a server.
+- **NATS with TLS:** The engine now trusts the CA in `NATS_CA_PATH`, which the platform sets, when `NATS_CA_FILE` and `natsCAFile` are not set. It also uses the CA with a `nats://` URL when the server requires TLS. Before, that connection failed unless the system trusted the CA. A `nats://` server without TLS still works. The sample deployments set `SSL_CERT_FILE`, because version 0.1.1 needs it for such a server.
 - **config.pbtxt:** A change to only `max_batch_size` or `max_queue_delay_microseconds` was ignored until the model file changed. It now applies without a load.
 - **Reload:** A call that waited for the execution slot while its model was replaced could fail with 500.
 - **Memory:** The memory of a replaced or removed model goes back to the system. Before, the process kept much of it and grew with each replacement.
@@ -47,6 +48,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tests:** Two NATS listener tests sent a request before the listener had subscribed and could fail on a slow machine.
 - **Tests:** Two tests that start the engine at the same time could pick the same port.
 - `make vulncheck` and `make security-code` now install the pinned govulncheck (v1.11.0) and gosec (v2.30.0) on every run, so both are always built with the Go in use. A copy left over from an older Go could not load Go 1.27 packages. `make lint` reinstalls golangci-lint when the binary is not v2.16.0.
+
+## [dashboard/v0.2.0-rc.1]
+
+### Added
+
+- **Overview:** A new Overview page lists the engines and models that need attention, with the reason, and shows the request rate, the failures, and the time per request of all engines together. The lists of engines and models have a search and a filter.
+- **Request time:** The pages show the time within which 95% of the requests finish.
+- **Engine page:** The page of an engine also shows the room in each queue, the reserved request memory, and the load time of each model. An engine of version 0.1.1 still works, without these values and the 95% time.
+
+### Changed
+
+- **Design:** The pages have a new design, also for phones, and take new values without a reload. The Nodes page is gone, and `/nodes` leads to `/engines`. An engine that stops sending is shown as **No data** for 1 hour. Before, it disappeared after 30 seconds. Models are listed per version. The fonts are part of the image, and a content policy lets the pages load only their own files.
+- **Images:** The image moves from UBI 9.8 to 9.9, and the `golang:1.27.5-trixie` build image digest is refreshed.
+
+### Fixed
+
+- **NATS with TLS:** The dashboard now trusts the CA in `NATS_CA_PATH`, which the platform sets, when `NATS_CA_FILE` is not set. It also uses the CA with a `nats://` URL when the server requires TLS. Before, that connection failed unless the system trusted the CA. A `nats://` server without TLS still works.
 
 ## [v0.1.1]
 

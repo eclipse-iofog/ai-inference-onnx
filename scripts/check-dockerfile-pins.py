@@ -7,7 +7,7 @@ PINNED = r"[a-z0-9.\-/:]+:[A-Za-z0-9._\-]+@sha256:[0-9a-f]{64}"
 FROM_RE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$", re.I)
 COPY_FROM = re.compile(r"^COPY\s+.*--from=(\S+)", re.I)
 FINAL_BASES = (
-    "registry.access.redhat.com/ubi9/ubi-micro:9.8@",
+    "registry.access.redhat.com/ubi9/ubi-micro:9.9@",
     "gcr.io/distroless/cc-debian13:nonroot@",
 )
 FORBIDDEN_IN_FINAL = re.compile(r"^RUN\b|\b(apt-get|apt|microdnf|dnf|yum|apk|rpm)\b", re.I)
@@ -53,7 +53,7 @@ def check(path, runtime):
         return
     finals = [s for s in stages if s["ref"].startswith(FINAL_BASES)]
     if not finals:
-        fail.append(f"{path}: no final stage on ubi-micro:9.8 or distroless cc-debian13:nonroot")
+        fail.append(f"{path}: no final stage on ubi-micro:9.9 or distroless cc-debian13:nonroot")
     for s in stages:
         if s["name"].startswith("final") and s not in finals:
             fail.append(f"{path}: final stage {s['name']} on {s['ref']}")
