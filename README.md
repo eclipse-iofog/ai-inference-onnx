@@ -279,4 +279,4 @@ testdata/models/          one small ONNX file, committed
 docs/                     operator reference and task book
 ```
 
-`make test` covers both modules and does not load a session. `make quality` runs lint, vet, security-code, vulncheck, and `make test`. A test that loads a session needs `ORT_LIB_PATH` set to the shared library file.
+`make test` covers both modules and does not load a session. `make quality` runs lint, vet, security-code, vulncheck, and `make test`. A test that loads a session needs `ORT_LIB_PATH` set to the shared library file. `make test-runtime` runs those tests, and `make bench` prints the benchmarks.

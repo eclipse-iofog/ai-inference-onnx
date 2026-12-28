@@ -208,3 +208,30 @@ jobs:
         env:
           ENGINE_TEST_RUNTIME: ${{ steps.runtime.outputs.mode }}
         run: ./scripts/engine-image-test.sh
+
+      # The library in the tested image is the one the engine ships with.
+      - name: Copy ONNX Runtime out of the engine image
+        if: ${{ steps.runtime.outputs.skip != 'true' }}
+        run: |
+          set -euo pipefail
+          container="$(docker create ai-inference-onnx:engine-test)"
+          docker cp "${container}:/opt/onnxruntime/lib" "${RUNNER_TEMP}/onnxruntime"
+          docker rm "${container}"
+          echo "ORT_LIB_PATH=${RUNNER_TEMP}/onnxruntime/libonnxruntime.so.1.31.0" >> "$GITHUB_ENV"
+
+      - name: Test with ONNX Runtime
+        if: ${{ steps.runtime.outputs.skip != 'true' }}
+        run: make test-runtime
+
+      # The numbers are for reading. Shared runners are too uneven for a time limit.
+      - name: Benchmark
+        if: ${{ steps.runtime.outputs.skip != 'true' }}
+        run: |
+          set -euo pipefail
+          make --no-print-directory bench | tee "${RUNNER_TEMP}/bench.txt"
+          {
+            echo "### Benchmark (${{ matrix.runner }})"
+            echo '```'
+            cat "${RUNNER_TEMP}/bench.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,4 +1,4 @@
-.PHONY: help fmt vet lint lint-fix install-lint security-code vulncheck test quality \
+.PHONY: help fmt vet lint lint-fix install-lint security-code vulncheck test test-runtime bench quality \
 	quality-linux quality-linux-amd64 quality-linux-arm64 \
 	runtime-arch runtime-index sbom sbom-check
 
@@ -82,6 +82,21 @@ test: ## Tests that do not load a session, in both modules
 	CGO_ENABLED=0 go test -count=1 ./...
 	CGO_ENABLED=1 go test -race -count=1 $(ENGINE_RACE_PKGS)
 	cd dashboard && CGO_ENABLED=1 go test -race -count=1 ./...
+
+# These packages have tests that load a session, so they link ONNX Runtime.
+ENGINE_RUNTIME_PKGS := \
+	./cmd/... \
+	./internal/natsapi/... \
+	./internal/ort/... \
+	./internal/session/...
+
+test-runtime: ## Tests that load a session. ORT_LIB_PATH names the ONNX Runtime library
+	@test -f "$(ORT_LIB_PATH)" || { echo "ORT_LIB_PATH must name the ONNX Runtime shared library file" >&2; exit 1; }
+	CGO_ENABLED=1 go test -race -count=1 $(ENGINE_RUNTIME_PKGS)
+
+bench: ## Benchmarks for tensor decoding, encoding, and one session run. Needs ORT_LIB_PATH
+	@test -f "$(ORT_LIB_PATH)" || { echo "ORT_LIB_PATH must name the ONNX Runtime shared library file" >&2; exit 1; }
+	CGO_ENABLED=1 go test -run '^$$' -bench . -benchmem -count=3 ./internal/batch/ ./internal/session/
 
 quality: lint vet security-code vulncheck test sbom-check ## Lint, vet, gosec, vulnerability scan, test, and SBOM drift
 

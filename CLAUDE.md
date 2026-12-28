@@ -32,7 +32,7 @@ Makefile                       local and CI quality gate
 
 `make quality` runs lint, vet, security-code, vulncheck, and `make test`.
 
-`ORT_LIB_PATH` is required when a test loads a session. Set it to the shared library file. `make test` does not load a session and does not need that variable.
+`ORT_LIB_PATH` is required when a test loads a session. Set it to the shared library file. `make test` does not load a session and does not need that variable. `make test-runtime` runs the packages that load a session, with the race detector. `make bench` measures tensor decoding, encoding, and one session run. Both need the variable.
 
 ## Dashboard
 
