@@ -1,20 +1,34 @@
-// Package store keeps about an hour of engine snapshots in memory.
-// Engines that serve one model name share one latency figure.
-// An engine drops off the live view 30 seconds after its newest snapshot.
+// Package store keeps the engine snapshots of the last 15 minutes in memory.
+// An engine is stale 30 seconds after its newest snapshot, and is forgotten one hour after it.
 package store
 
 import (
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
 
-// sampleLimit is one hour of snapshots at a 10-second interval.
-const sampleLimit = 360
+// keepDuration is how long a snapshot is kept. The snapshot before that time is kept too,
+// because an increase is the difference between two snapshots.
+const keepDuration = 15 * time.Minute
 
-// staleDuration is how long the newest snapshot keeps an engine on the live view.
+const (
+	// sampleLimit is the most snapshots of one engine. It is 15 minutes at one snapshot a second.
+	sampleLimit = 1000
+	// engineLimit is the most engines. A new engine then replaces the stale one that is silent for longest.
+	engineLimit = 1000
+	// modelLimit is the most model versions on one snapshot.
+	modelLimit = 1000
+)
+
+// sweepInterval limits how often the engines are searched for old ones.
+const sweepInterval = time.Second
+
+// staleDuration is how long the newest snapshot keeps an engine live.
 const staleDuration = 30 * time.Second
+
+// forgetDuration is how long an engine is kept after its newest snapshot.
+const forgetDuration = time.Hour
 
 // Clock reports the current time.
 // It must not call the store. Tests move the clock instead of sleeping.
@@ -27,6 +41,10 @@ type Store struct {
 	mu      sync.Mutex
 	now     Clock
 	engines map[string]*engineRec
+	swept   time.Time
+	// pausedAt is set while snapshots cannot arrive. paused is the length of earlier pauses.
+	pausedAt time.Time
+	paused   time.Duration
 }
 
 type engineRec struct {
@@ -34,8 +52,10 @@ type engineRec struct {
 }
 
 type sample struct {
-	at   time.Time
-	snap snapshot
+	at time.Time
+	// heard is at without the pauses.
+	heard time.Time
+	snap  snapshot
 }
 
 type snapshot struct {
@@ -58,7 +78,7 @@ func New(now Clock) *Store {
 	return &Store{now: now, engines: map[string]*engineRec{}}
 }
 
-// Accept keeps body when it is one schema 1 snapshot.
+// Accept keeps body when it is one schema 1 snapshot and there is room for its engine.
 // It returns false when the body is dropped. A drop does not remove an engine already kept.
 // The receipt time is the store clock.
 func (s *Store) Accept(body []byte) bool {
@@ -72,63 +92,86 @@ func (s *Store) Accept(body []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := s.clock()
+	// A snapshot that arrives ends a pause.
+	s.resume(at)
 	s.sweep(at)
-	s.keep(doc, at)
-	return true
+	return s.keep(doc, at)
 }
 
-// Engines returns the live engines, ordered by server id.
+// Pause says that snapshots cannot arrive. No engine becomes stale or is forgotten until Resume.
+func (s *Store) Pause() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pausedAt.IsZero() {
+		s.pausedAt = s.clock()
+	}
+}
+
+// Resume says that snapshots can arrive again. The time since Pause does not count toward the age of an engine.
+func (s *Store) Resume() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resume(s.clock())
+}
+
+func (s *Store) resume(now time.Time) {
+	if s.pausedAt.IsZero() {
+		return
+	}
+	s.paused += now.Sub(s.pausedAt)
+	s.pausedAt = time.Time{}
+}
+
+// heard returns now without the time in which snapshots could not arrive.
+func (s *Store) heard(now time.Time) time.Time {
+	if !s.pausedAt.IsZero() {
+		now = s.pausedAt
+	}
+	return now.Add(-s.paused)
+}
+
+// Engines returns every kept engine, ordered by server id. Stale engines are included.
 func (s *Store) Engines() []Engine {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweep(s.clock())
-	return s.liveEngines()
+	now := s.clock()
+	s.sweep(now)
+	ids := make([]string, 0, len(s.engines))
+	for id := range s.engines {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	out := make([]Engine, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, engineView(id, s.engines[id], s.heard(now)))
+	}
+	return out
 }
 
-// Models returns one row per model name on the live view, ordered by name.
-// Latency uses the newest snapshot of each live engine.
-func (s *Store) Models() []ModelRow {
+// Lookup returns the kept engine for serverID.
+// It returns false when the id was never kept, or was forgotten.
+func (s *Store) Lookup(serverID string) (Engine, bool) {
 	if s == nil {
-		return nil
+		return Engine{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweep(s.clock())
-	return s.modelRows()
-}
-
-// Nodes groups live engines by node id.
-// A group whose node id was not set is last. Engines in a group are ordered by server id.
-func (s *Store) Nodes() []Node {
-	if s == nil {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.sweep(s.clock())
-	return s.nodeGroups()
-}
-
-// Lookup returns the live engine for serverID.
-// A stale id returns StatusStale and a zero Engine. An id that was never kept returns StatusUnknown.
-func (s *Store) Lookup(serverID string) (Engine, Status) {
-	if s == nil {
-		return Engine{}, StatusUnknown
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.sweep(s.clock())
+	now := s.clock()
+	s.sweep(now)
 	rec := s.engines[serverID]
 	if rec == nil {
-		return Engine{}, StatusUnknown
+		return Engine{}, false
 	}
-	if len(rec.samples) == 0 {
-		return Engine{}, StatusStale
-	}
-	return engineView(serverID, rec), StatusLive
+	return engineView(serverID, rec, s.heard(now)), true
 }
 
 func (s *Store) clock() time.Time {
@@ -138,141 +181,104 @@ func (s *Store) clock() time.Time {
 	return s.now()
 }
 
-func (s *Store) sweep(now time.Time) {
-	for _, rec := range s.engines {
-		rec.discardExpired(now)
-	}
+// service is the platform identity of an engine. It stays the same when a restart gives the engine a new id.
+type service struct {
+	node, application, microservice string
 }
 
-func (e *engineRec) discardExpired(now time.Time) {
-	if len(e.samples) == 0 {
+func (e *engineRec) newest() sample {
+	return e.samples[len(e.samples)-1]
+}
+
+// stale reports whether the engine is silent at heard, which is a time without the pauses.
+func (e *engineRec) stale(heard time.Time) bool {
+	return !heard.Before(e.newest().heard.Add(staleDuration))
+}
+
+// service returns the platform identity. It returns false when the platform did not set all of it.
+func (e *engineRec) service() (service, bool) {
+	snap := e.newest().snap
+	key := service{node: snap.nodeUID, application: snap.applicationName, microservice: snap.microserviceName}
+	return key, key.node != "" && key.application != "" && key.microservice != ""
+}
+
+// sweep forgets engines whose newest snapshot is an hour old.
+// It also forgets a stale engine when the same microservice publishes under a newer id.
+func (s *Store) sweep(now time.Time) {
+	if since := now.Sub(s.swept); since >= 0 && since < sweepInterval {
 		return
 	}
-	newest := e.samples[len(e.samples)-1].at
-	if !now.Before(newest.Add(staleDuration)) {
-		e.samples = nil
+	s.swept = now
+	heard := s.heard(now)
+	latest := make(map[service]time.Time, len(s.engines))
+	for id, rec := range s.engines {
+		if !heard.Before(rec.newest().heard.Add(forgetDuration)) {
+			delete(s.engines, id)
+			continue
+		}
+		if key, ok := rec.service(); ok && rec.newest().at.After(latest[key]) {
+			latest[key] = rec.newest().at
+		}
+	}
+	for id, rec := range s.engines {
+		if key, ok := rec.service(); ok && rec.stale(heard) && rec.newest().at.Before(latest[key]) {
+			delete(s.engines, id)
+		}
 	}
 }
 
-func (s *Store) keep(doc snapshot, at time.Time) {
+// keep adds doc to its engine. It returns false when there is no room for another engine.
+// After a gap of 30 seconds the older snapshots are dropped,
+// so that no rate is computed over the time without data.
+func (s *Store) keep(doc snapshot, at time.Time) bool {
 	if s.engines == nil {
 		s.engines = map[string]*engineRec{}
 	}
 	rec := s.engines[doc.serverID]
 	if rec == nil {
+		if len(s.engines) >= engineLimit && !s.dropStale(at) {
+			return false
+		}
 		rec = &engineRec{}
 		s.engines[doc.serverID] = rec
+	} else if at.Sub(rec.newest().at) >= staleDuration {
+		rec.samples = nil
 	}
-	if len(rec.samples) >= sampleLimit {
+	for len(rec.samples) >= sampleLimit || len(rec.samples) > 1 && at.Sub(rec.samples[1].at) > keepDuration {
 		rec.samples[0] = sample{}
 		rec.samples = rec.samples[1:]
 	}
-	rec.samples = append(rec.samples, sample{at: at, snap: doc})
+	rec.samples = append(rec.samples, sample{at: at, heard: s.heard(at), snap: doc})
+	return true
 }
 
-func (s *Store) liveIDs() []string {
-	ids := make([]string, 0, len(s.engines))
+// dropStale forgets the stale engine that is silent for longest. It returns false when no engine is stale.
+func (s *Store) dropStale(now time.Time) bool {
+	heard := s.heard(now)
+	oldest := ""
 	for id, rec := range s.engines {
-		if len(rec.samples) == 0 {
-			continue
+		if rec.stale(heard) && (oldest == "" || rec.newest().at.Before(s.engines[oldest].newest().at)) {
+			oldest = id
 		}
-		ids = append(ids, id)
 	}
-	slices.Sort(ids)
-	return ids
+	if oldest == "" {
+		return false
+	}
+	delete(s.engines, oldest)
+	return true
 }
 
-func (s *Store) liveEngines() []Engine {
-	ids := s.liveIDs()
-	out := make([]Engine, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, engineView(id, s.engines[id]))
-	}
-	return out
-}
-
-func (s *Store) modelRows() []ModelRow {
-	type acc struct {
-		numerator uint64
-		divisor   uint64
-		ids       []string
-	}
-	grouped := make(map[string]*acc)
-	names := make([]string, 0)
-	for _, id := range s.liveIDs() {
-		last := s.engines[id].samples[len(s.engines[id].samples)-1]
-		seen := make(map[string]bool)
-		for _, model := range last.snap.models {
-			row := grouped[model.Name]
-			if row == nil {
-				row = &acc{}
-				grouped[model.Name] = row
-				names = append(names, model.Name)
-			}
-			row.numerator += model.RequestDuration
-			row.divisor += model.Success
-			if seen[model.Name] {
-				continue
-			}
-			seen[model.Name] = true
-			row.ids = append(row.ids, id)
-		}
-	}
-	slices.Sort(names)
-	rows := make([]ModelRow, 0, len(names))
-	for _, name := range names {
-		row := grouped[name]
-		slices.Sort(row.ids)
-		rows = append(rows, ModelRow{
-			Name:      name,
-			ServerIDs: row.ids,
-			Latency:   newRatio(row.numerator, row.divisor),
-		})
-	}
-	return rows
-}
-
-func (s *Store) nodeGroups() []Node {
-	grouped := make(map[string][]Engine)
-	ids := make([]string, 0)
-	for _, id := range s.liveIDs() {
-		eng := engineView(id, s.engines[id])
-		if _, ok := grouped[eng.NodeUID]; !ok {
-			ids = append(ids, eng.NodeUID)
-		}
-		grouped[eng.NodeUID] = append(grouped[eng.NodeUID], eng)
-	}
-	slices.SortFunc(ids, func(a, b string) int {
-		if a == "" {
-			if b == "" {
-				return 0
-			}
-			return 1
-		}
-		if b == "" {
-			return -1
-		}
-		return strings.Compare(a, b)
-	})
-	nodes := make([]Node, 0, len(ids))
-	for _, id := range ids {
-		nodes = append(nodes, Node{NodeUID: id, Engines: grouped[id]})
-	}
-	return nodes
-}
-
-func engineView(id string, rec *engineRec) Engine {
-	last := rec.samples[len(rec.samples)-1]
+// engineView returns the engine at heard. The models of the samples are shared, because a kept snapshot never changes.
+func engineView(id string, rec *engineRec, heard time.Time) Engine {
+	last := rec.newest()
 	samples := make([]Sample, len(rec.samples))
 	for i, item := range rec.samples {
-		samples[i] = Sample{
-			At:      item.at,
-			Latency: latencyOf(item.snap.models),
-			Models:  cloneModels(item.snap.models),
-		}
+		samples[i] = Sample{At: item.at, Models: item.snap.models}
 	}
 	snap := last.snap
 	return Engine{
+		Stale:              rec.stale(heard),
+		LastAt:             last.at,
 		ServerID:           id,
 		MicroserviceName:   snap.microserviceName,
 		NodeUID:            snap.nodeUID,

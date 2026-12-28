@@ -11,19 +11,6 @@ const (
 	StateUnavailable = "UNAVAILABLE"
 )
 
-// Status reports whether an engine id is on the live view.
-type Status int
-
-const (
-	// StatusUnknown means the store has never kept this engine id.
-	StatusUnknown Status = iota
-	// StatusLive means the newest snapshot is less than 30 seconds old.
-	StatusLive
-	// StatusStale means a snapshot was kept and the newest one is at least 30 seconds old.
-	// Those snapshots have been discarded.
-	StatusStale
-)
-
 // Ratio is a non-negative quotient of two counters.
 // Known is false when the divisor is zero. The quotient is not computed in that case,
 // and Numerator and Divisor are zero.
@@ -102,16 +89,20 @@ func (m Model) BatchSize() Ratio {
 type Sample struct {
 	// At is when the snapshot was accepted.
 	At time.Time
-	// Latency is this snapshot's request duration divided by its success count,
-	// across every model on the engine. Known is false when that success count is zero.
-	Latency Ratio
 	// Models is the model list on this snapshot, ordered by name and then by version.
+	// It is shared with the store and must not be changed.
 	Models []Model
 }
 
-// Engine is one live engine from its newest snapshot.
+// Engine is one engine from its newest snapshot.
 // Samples are the snapshots still kept for it, oldest first.
 type Engine struct {
+	// Stale is true when the newest snapshot is at least 30 seconds old.
+	// Time in which no snapshot could arrive does not count.
+	// The other fields then describe the engine as it was at LastAt.
+	Stale bool
+	// LastAt is when the newest snapshot was accepted.
+	LastAt time.Time
 	// ServerID is the engine id.
 	ServerID string
 	// MicroserviceName is the platform microservice name. Empty means it was not set.
@@ -138,37 +129,9 @@ type Engine struct {
 	Samples []Sample
 }
 
-// ModelRow is one model name across every live engine and version.
-type ModelRow struct {
-	// Name is the model name.
-	Name string
-	// ServerIDs are the live engines that serve Name, ordered by id.
-	ServerIDs []string
-	// Latency is the newest snapshots' request duration divided by their success count.
-	// Known is false when that success count is zero.
-	Latency Ratio
-}
-
-// Node is the live engines that share one node id.
-type Node struct {
-	// NodeUID is the node id. Empty means the platform did not set one.
-	NodeUID string
-	// Engines are ordered by server id.
-	Engines []Engine
-}
-
 func newRatio(numerator, divisor uint64) Ratio {
 	if divisor == 0 {
 		return Ratio{}
 	}
 	return Ratio{Known: true, Numerator: numerator, Divisor: divisor}
-}
-
-func latencyOf(models []Model) Ratio {
-	var numerator, divisor uint64
-	for _, model := range models {
-		numerator += model.RequestDuration
-		divisor += model.Success
-	}
-	return newRatio(numerator, divisor)
 }

@@ -1,0 +1,17 @@
+{{define "overview"}}{{template "top" .}}<div class="stack" id="live-main" data-live>
+<header class="page-head"><div><h1>Overview</h1><p class="muted">{{.Summary}}</p></div>{{template "fresh" .}}</header>
+{{template "notice" .}}{{if .Empty}}{{template "no-engines"}}{{else}}{{template "figures" .Figures}}
+<section class="card attention">
+<div class="attention-head"><h2>Needs attention</h2>{{if .IssueCount}}<span class="badge badge-count badge-error">{{.IssueCount}}</span>{{end}}</div>
+<ul>
+{{range .Issues}}<li>{{if .Error}}{{template "icon-error"}}{{else}}{{template "icon-warning"}}{{end}}<div><strong>{{.Title}}</strong>{{if .Since}}Last data at {{.Since}}. {{end}}{{.Text}}</div><span>{{.Where}}</span><a class="btn btn-secondary" href="{{.Href}}" aria-label="Open {{.Where}}: {{.Title}}">Open</a></li>
+{{else}}<li>{{template "icon-ok"}}<div>{{if .Connected}}Nothing at the moment.{{else}}No fault in the newest data.{{end}}</div></li>
+{{end}}{{if .MoreIssues}}<li><div>{{.MoreIssues}} more</div><a class="btn btn-secondary" href="/engines?state=attention">Show the engines</a></li>
+{{end}}</ul>
+</section>
+{{template "charts" .Charts}}
+<section class="section">
+<div class="page-head"><h2>Engines</h2><a href="/engines">View all engines</a></div>
+{{template "engine-table" .Engines}}</section>
+{{end}}</div>
+{{template "bottom" .}}{{end}}

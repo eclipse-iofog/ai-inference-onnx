@@ -76,11 +76,11 @@ func TestThemeRedirectStaysOnServer(t *testing.T) {
 		"/a\\b",
 		"/nodes\x7f",
 	} {
-		if got := localPath(next); got != "/nodes" {
+		if got := localPath(next); got != "/" {
 			t.Fatalf("localPath(%q) = %q", next, got)
 		}
 	}
-	for _, next := range []string{"/", "/nodes", "/models", "/engines/engine-a?model=wafer"} {
+	for _, next := range []string{"/", "/engines", "/models?q=wafer&state=ready", "/engines/engine-a?model=wafer"} {
 		if got := localPath(next); got != next {
 			t.Fatalf("localPath(%q) = %q", next, got)
 		}
@@ -90,7 +90,7 @@ func TestThemeRedirectStaysOnServer(t *testing.T) {
 func TestPagesRenderTheCookieTheme(t *testing.T) {
 	t.Parallel()
 	handler := newApp(nil, nil, nil).handler()
-	for _, path := range []string{"/", "/nodes", "/models", "/engines/engine-a"} {
+	for _, path := range []string{"/", "/engines", "/models", "/engines/engine-a"} {
 		for _, tc := range []struct {
 			cookie string
 			attr   string
@@ -111,7 +111,8 @@ func TestPagesRenderTheCookieTheme(t *testing.T) {
 			if rec.Code != http.StatusOK || !strings.Contains(body, `<html lang="en"`+tc.attr+`>`) {
 				t.Fatalf("%s cookie %q: status %d\n%s", path, tc.cookie, rec.Code, body)
 			}
-			if !strings.Contains(body, `aria-current="true">`+tc.active+`</a>`) || strings.Count(body, `aria-current="true"`) != 1 {
+			_, theme, _ := strings.Cut(body, `aria-label="Theme"`)
+			if !strings.Contains(theme, `aria-current="true">`+tc.active+`</a></div>`) && !strings.Contains(theme, `aria-current="true">`+tc.active+`</a><a`) {
 				t.Fatalf("%s cookie %q: active option\n%s", path, tc.cookie, body)
 			}
 			if rec.Header().Get("Vary") != "Cookie" {
@@ -133,7 +134,7 @@ func TestThemeRedirectDecodesNextFirst(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/nodes" {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 			t.Fatalf("%s status %d location %q", target, rec.Code, rec.Header().Get("Location"))
 		}
 		if rec.Header().Get("Cache-Control") != "no-store" {

@@ -1,0 +1,82 @@
+{{define "top"}}<!DOCTYPE html>
+<html lang="en"{{if .Theme}} data-theme="{{.Theme}}"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<noscript><meta http-equiv="refresh" content="10"></noscript>
+<title>{{.Title}} - Inference</title>
+{{if .Brand.Favicon}}<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+{{end}}<link rel="preload" as="font" type="font/woff2" href="/static/Geist-Variable.woff2" crossorigin>
+<link rel="stylesheet" href="/static/style.css?v={{.Version}}">
+<script src="/static/app.js?v={{.Version}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the content</a>
+<div class="shell">
+<div class="sidebar">
+<div class="brand">{{.Brand.Mark}}<div><div class="brand-product">Inference</div>{{if .Brand.Name}}<div class="brand-name">{{.Brand.Name}}</div>{{end}}</div></div>
+<nav aria-label="Main">
+<a class="nav" href="/"{{if eq .Active "overview"}} aria-current="page"{{end}}><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Overview</a>
+<a class="nav" href="/engines"{{if eq .Active "engines"}} aria-current="page"{{end}}><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></svg>Engines</a>
+<a class="nav" href="/models"{{if eq .Active "models"}} aria-current="page"{{end}}><svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>Models</a>
+</nav>
+<div class="sidebar-foot" id="live-status" data-live>
+<div class="conn{{if .Connected}} conn-up{{end}}">{{.Connection}}</div>
+<div class="theme" role="group" aria-label="Theme">{{range .Themes}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>
+</div>
+</div>
+<main id="content">
+<div class="alert alert-error" id="offline" role="status" hidden>{{template "icon-warning"}}<div><strong>The dashboard does not answer</strong>The values on this page may be old.</div></div>
+{{end}}
+
+{{define "bottom"}}</main>
+</div>
+</body>
+</html>
+{{end}}
+
+{{define "notice"}}{{with .Notice}}<div class="alert {{if .Warning}}alert-warning{{else}}alert-error{{end}}">{{template "icon-warning"}}<div><strong>{{.Title}}</strong>{{if .Since}}Last data at {{.Since}}. {{end}}{{.Text}}</div></div>
+{{end}}{{end}}
+
+{{define "fresh"}}<p class="fresh">Last 15 minutes.{{if .Updated}} Newest data {{.Updated}}{{end}}</p>{{end}}
+
+{{define "no-engines"}}<section class="card empty"><h2>No engines.</h2><p>An engine appears here when it publishes its first snapshot to NATS.</p></section>
+{{end}}
+
+{{define "figures"}}<section class="figures" aria-label="Key figures">
+{{range .}}<div class="card figure"><div>{{.Label}}</div><div class="figure-value{{if .Class}} {{.Class}}{{end}}">{{.Value}}{{if .Unit}}<span class="figure-unit">{{.Unit}}</span>{{end}}</div><div>{{.Note}}</div></div>
+{{end}}</section>
+{{end}}
+
+{{define "charts"}}<div class="charts">
+{{range .}}<section class="card chart"><header><h2>{{.Title}}</h2><span>{{.Unit}}</span></header>
+{{if .Empty}}<p class="muted">{{.Empty}}</p>{{else}}{{.SVG}}
+<ul class="legend">{{range .Legend}}<li>{{.Swatch}}{{.Label}}</li>{{end}}</ul>{{end}}
+</section>
+{{end}}</div>
+{{end}}
+
+{{define "toolbar"}}<div class="toolbar">
+<nav class="filters" id="live-filters" data-live aria-label="State">{{range .Filters}}<a class="btn" href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}} <span class="mono">{{.Count}}</span></a>{{end}}</nav>
+<form class="search" method="get" role="search">{{if .Filter.State}}<input type="hidden" name="state" value="{{.Filter.State}}">{{end}}<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input type="search" name="q" value="{{.Filter.Text}}" placeholder="{{.Search}}" aria-label="{{.Search}}" autocomplete="off"></form>
+</div>
+{{end}}
+
+{{define "time"}}{{if .Known}}<div class="time"><span class="time-value">{{.Value}}</span>{{.Bar}}</div>{{else}}<span class="muted">No requests</span>{{end}}{{end}}
+
+{{define "time-legend"}}<ul class="legend muted"><li><svg width="12" height="8" aria-hidden="true"><rect class="run" width="12" height="8" rx="2"/></svg>Running the model</li><li><svg width="12" height="8" aria-hidden="true"><rect class="wait" width="12" height="8" rx="2"/></svg>Waiting in the queue</li></ul>
+{{end}}
+
+{{define "engine-table"}}<div class="table-wrap" tabindex="0" role="region" aria-label="Engines"><table>
+<thead><tr><th scope="col">Engine</th><th scope="col">Node</th><th scope="col">State</th><th scope="col" class="num">Models ready</th><th scope="col" class="num">Requests/s</th><th scope="col" class="num">Failed</th><th scope="col">Time per request</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr class="engine"><th scope="row"><a class="name" href="{{.Href}}">{{.Name}}</a>{{if .Application}}<div class="sub">{{.Application}}</div>{{end}}</th><td title="{{.NodeID}}">{{.Node}}</td><td><span class="badge {{.Badge.Class}}">{{.Badge.Label}}</span></td><td class="num">{{.Models}}</td><td class="num">{{.Rate}}</td><td class="num{{if .Failed.Class}} {{.Failed.Class}}{{end}}">{{.Failed.Text}}</td><td>{{if .Stale}}<span class="muted">Last data {{.Since}}</span>{{else}}{{template "time" .Time}}{{end}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No engine matches.</td></tr>
+{{end}}</tbody>
+</table></div>
+{{end}}
+
+{{define "icon-warning"}}<svg class="icon icon-warning" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>{{end}}
+{{define "icon-error"}}<svg class="icon icon-error" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>{{end}}
+{{define "icon-ok"}}<svg class="icon icon-success" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>{{end}}
+{{define "icon-next"}}<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>{{end}}

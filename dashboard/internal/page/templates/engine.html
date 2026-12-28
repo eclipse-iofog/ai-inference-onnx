@@ -1,0 +1,17 @@
+{{define "engine"}}{{template "top" .}}<div class="stack" id="live-main" data-live>
+{{if not .Known}}<header><nav class="crumbs" aria-label="Breadcrumb"><a href="/engines">Engines</a></nav><h1>This engine is unknown.</h1><p class="muted">It has not sent data to this dashboard in the last hour, or it restarted and has a new ID. The list of engines shows the new one.</p></header>
+{{template "notice" .}}{{else}}<header class="page-head"><div><nav class="crumbs" aria-label="Breadcrumb"><a href="/engines">Engines</a>{{if .Node}}{{template "icon-next"}}<span title="{{.NodeID}}">{{.Node}}</span>{{end}}{{template "icon-next"}}{{if .Selected}}<a href="{{.AllHref}}">{{.Name}}</a>{{template "icon-next"}}<span>{{.Selected}}</span>{{else}}<span>{{.Name}}</span>{{end}}</nav>
+<div class="title-row"><h1>{{.Name}}</h1><span class="badge {{.Badge.Class}}">{{.Badge.Label}}</span></div></div>{{template "fresh" .}}</header>
+<dl class="details">{{range .Details}}<div><dt>{{.Label}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd></div>{{end}}</dl>
+{{template "notice" .}}{{if .Selected}}<div class="toolbar"><p>Only <strong>{{.Selected}}</strong></p><a class="btn btn-secondary" href="{{.AllHref}}">Show all models</a></div>
+{{end}}{{template "figures" .Figures}}{{template "charts" .Charts}}
+<section class="section"><div class="page-head"><h2>Models on this engine</h2></div>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Models on this engine"><table>
+<thead><tr><th scope="col">Model</th><th scope="col">State</th><th scope="col" class="num">Requests/s</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Waiting now</th><th scope="col" class="num">Average batch</th><th scope="col">Time per request</th></tr></thead>
+<tbody>
+{{range .Models}}<tr class="model"><th scope="row"><a class="name" href="{{.Href}}">{{.Name}}</a> <span class="version">{{.Version}}</span>{{if .Reason}}<div class="sub">{{.Reason}}</div>{{end}}</th><td><span class="badge {{.Badge.Class}}">{{.Badge.Label}}</span></td><td class="num">{{.Rate}}</td><td class="num{{if .Failed.Class}} {{.Failed.Class}}{{end}}">{{.Failed.Text}}</td><td class="num{{if .Waiting.Class}} {{.Waiting.Class}}{{end}}">{{.Waiting.Text}}</td><td class="num">{{.Batch}}</td><td>{{template "time" .Time}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">{{if .Selected}}This model is not on the latest snapshot.{{else}}This engine has no models.{{end}}</td></tr>
+{{end}}</tbody>
+</table></div></section>
+{{end}}</div>
+{{template "bottom" .}}{{end}}

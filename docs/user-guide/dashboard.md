@@ -1,38 +1,70 @@
 ---
 title: Read the dashboard
-description: Read request rate, latency, errors and queue depth for each node, model and engine over the last 15 minutes.
+description: See which engines and models need attention, and read request rate, failures and time per request for the last 15 minutes.
 audience: operator
 ---
 
 # Read the dashboard
 
-Open port 8080. The three views are Nodes, Models, and Engine. The dashboard does not run inference, and it does not read the engine config file. It subscribes to `inference.metrics.engines.>`. There is no queue group, so two dashboards both receive every snapshot.
+Open port 8080. The dashboard has the pages Overview, Engines, and Models, and one page for each engine. It does not run inference, and it does not read the engine config file. It subscribes to `inference.metrics.engines.>`. There is no queue group, so two dashboards both receive every snapshot.
 
-If either NATS variable is missing, every view shows `NATS is not configured.` A closed port shows `NATS is not connected.` `GET /health` is 200 when the dashboard process can answer. An infer path is 404.
+The engine publishes one JSON snapshot every 10 seconds, and again when a model changes state. The interval is `METRICS_INTERVAL`. Keep it well below 30 seconds, because the dashboard takes an engine as silent after that time. Core NATS, no reply. A subscriber that is down drops the sample. The device does not store it, so a dashboard that has just started has no history.
 
-The engine publishes one JSON snapshot every 10 seconds, and again when a model changes state. The interval is `METRICS_INTERVAL`. Core NATS, no reply. A subscriber that is down drops the sample. The device does not store it. Each dashboard page reloads every 10 seconds, which matches that default. The engine view shows the time of the newest snapshot.
+The figures and graphs cover the last 15 minutes. They need two snapshots of an engine. Until then a figure is a dash. Failed requests count in the average time per request. Durations are milliseconds. Times are in the time zone of the browser. An open page takes new values every 10 seconds and keeps its place. Without scripts, the page reloads every 10 seconds and shows UTC.
 
-An engine is stale at 30 seconds and drops off the live view. A rate or a latency uses the last 15 minutes. One snapshot leaves that value `unknown`. Latency is the time added in that window, divided by the successes added in that window. It is the rate over the window, not the average since the process started. A window with no requests shows a request rate of `0 /s` and an error of `0.0%`. A window with no successes leaves latency `unknown`. Durations are milliseconds. When the fastest and slowest lines differ by ten times or more, those graphs use a log scale. An interval with no new success leaves a gap on the latency graph. The graphs keep the last 15 minutes. Success is green and failure is red. The first five model lines are solid, the next five are dashed in the same colors, and the eleventh and later share grey. By default the pages follow the light or dark setting of the browser. The **Theme** links in the navigation choose **Light**, **Dark**, or **Auto**. Light and Dark are kept in a `theme` cookie for one year, so the choice stays across the 10-second refresh. **Auto** removes the cookie and follows the browser again. The links work without scripts.
+If a NATS variable is missing, every page shows `NATS is not configured.` A lost connection shows `NATS is not connected.`, and the values on the page are then the last ones that arrived. That time does not count when the dashboard decides that an engine is silent. `GET /health` is 200 when the dashboard process can answer. An infer path is 404.
 
-## Nodes
+## Overview
 
-Nodes is one card per node. Each engine shows whether it is live and ready, whether NATS is connected, the request rate, the error percentage, the slowest model latency, and the queue depth. The rate, the error percentage, and the latency are the last 15 minutes. Queue depth is the current number of waiting requests.
+Start here. **Needs attention** lists what is wrong, the most serious first:
 
-Start here when several engines publish. A card that disappears was stale for 30 seconds: the process stopped publishing, or NATS stopped delivering. A card that is live and not ready has no `READY` model. The repository index on that engine has the reason.
+| Entry | Meaning |
+|---|---|
+| An engine sends no data | No snapshot for 30 seconds. The process stopped, or it lost NATS. |
+| An engine has no models | The engine is not ready and its model directory gave no model. |
+| A model is unavailable | The model did not load. The entry has the reason. |
+| A model fails | ONNX Runtime returned an error for at least one request. |
+| A model waits longer than it runs, or rejects requests | The queue is too long for the load. See below. |
+| A model was not updated | New files did not load. The model that was loaded before still serves. |
+
+The figures are for all engines together, without those that send no data. The graphs also keep what a silent engine sent before. **Failed** is the share of requests that did not return a result. **Time per request** is the average, split into waiting in the queue and running the model.
+
+## Engines
+
+One row per engine, with a filter and a search over the engine, application, node, and engine ID. The states are:
+
+| State | Meaning |
+|---|---|
+| No data | No snapshot for 30 seconds. The engine leaves the pages after 1 hour. |
+| Not ready | No model can serve. |
+| Overloaded | A model rejected requests in the last 15 minutes, or its requests waited longer than they ran, with an average wait of at least 20 milliseconds. |
+| Degraded | A model is unavailable, failed a request, or was not updated. |
+| Loading | At least one model is loading, and none of the above applies. |
+| Ready | None of the above. |
+
+An engine that restarts gets a new ID. When the platform sets the node, the application, and the microservice name, the new ID replaces the old one once the old one is silent for 30 seconds. Without them the old ID stays as **No data** for 1 hour.
+
+The dashboard keeps at most 1,000 engines and drops a snapshot with more than 1,000 model versions.
 
 ## Models
 
-Models is one row per model name. Engines that serve that name are grouped on the row. Latency is the sum of the duration added on those engines in the last 15 minutes, divided by the sum of the successes added.
+One row per model version. Engines that serve the version are on the same row. The rate, the failures, and the time per request are for these engines together. **Waiting now** is the number of requests in the queue at the newest snapshot.
 
-Use this view to compare one model name across replicas. The replicas do not share a queue. A high queue depth on one card and an empty queue on another means the NATS queue group, or the clients, are landing requests on one process.
+The replicas do not share a queue. When one engine is overloaded and another with the same model is not, the NATS queue group, or the clients, send too many requests to one process.
 
-## Engine
+## One engine
 
-Engine is one microservice. Live, Ready, and NATS connected are badges. ONNX Runtime and each execution provider are badges, in the order the process appended the providers. An empty version or an empty chain is unknown, which means that library did not load. The graphs are request rate, request latency, queue latency, compute latency, and queue depth. One line is one model version, labeled `name:version`. Success and failure are separate rate lines, and a failure reason is drawn when that reason increased. A model link above the graphs limits the lines to that model. Below the graphs, model cards sit side by side, at most four on a row. The model name is the card title and the version is a badge. Each card shows queue depth, success and failure badges, average batch size, and model state.
+The page of an engine shows the ONNX Runtime version and the execution providers in the order they are tried. It has four graphs: requests per second, time per request, failed requests, and waiting requests. With more than ten model versions, the ten busiest have their own line and the others share one. A point covers 20 seconds. Point at a graph to read the values. A period with no finished request leaves a gap in the time graphs.
 
-Read queue latency against compute latency when a model is slow. Queue latency is the wait for a free slot. Compute latency is the ONNX Runtime run. A deep queue with a short compute time means the cap, the delay, or the arrival rate is holding requests. [How a request is scheduled](schedule.md) is that queue. Average batch size on the card is `inference_count` divided by `inference_exec_count` for the samples in view.
+Failed requests have a reason: `REJECTED` (the queue is full, or the request timed out while it waited), `CANCELED` (the caller went away), `BACKEND` (ONNX Runtime returned an error), and `OTHER`. A call to an unknown model name is not counted.
 
-The failure reasons drawn on the rate graph are `REJECTED` (the queue is full, or the request timed out while waiting), `CANCELED`, `BACKEND` (ONNX Runtime returned an error), and `OTHER`. An unknown model name does not create a series.
+The table below the graphs has one row per model version. **Average batch** is `inference_count` divided by `inference_exec_count` in the last 15 minutes. A model name limits the page to that model.
+
+A long wait with a short run means that the batch size, the delay, the number of parallel runs, or the arrival rate holds requests back. [How a request is scheduled](schedule.md) describes that queue.
+
+## Theme
+
+By default the pages follow the light or dark setting of the browser. **Light** and **Dark** are kept in a `theme` cookie for one year. **Auto** removes the cookie.
 
 The dashboard has its own `LOG_LEVEL`, `TLS_ENABLED`, `TLS_CERT`, `TLS_KEY`, and `TLS_CA`. Those settings, and the image name, are in [Configuration](../reference/configuration.md) and [Images](../reference/images.md). The scrape names are in [Metrics](../reference/metrics.md).
 

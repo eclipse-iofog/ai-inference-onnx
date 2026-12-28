@@ -16,7 +16,7 @@ Container image attestations are not in this document.
 | optional | Compiled into tests only |
 | excluded | Present in `go list -m all` and compiled into nothing here |
 
-Required 37, optional 5, excluded 64.
+Required 38, optional 5, excluded 64.
 
 ## Inventory
 
@@ -39,6 +39,7 @@ Required 37, optional 5, excluded 64.
 | Qualcomm QNN | 2.51.0.260929 | LicenseRef-qcom-ai-stack | runtime-qnn |
 | TensorRT | 10.14.1.48 | LicenseRef-NVIDIA-TensorRT | runtime-tensorrt12, runtime-tensorrt13-amd64 |
 | TensorRT | 10.15.1.29 | LicenseRef-NVIDIA-TensorRT | runtime-tensorrt13-arm64 |
+| Geist fonts | 1.900 | OFL-1.1 | dashboard |
 | github.com/beorn7/perks | v1.0.1 | MIT | engine |
 | github.com/cespare/xxhash/v2 | v2.3.0 | MIT | engine |
 | github.com/fsnotify/fsnotify | v1.10.1 | BSD-3-Clause | engine |
