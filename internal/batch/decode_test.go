@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -120,6 +121,8 @@ func TestDecodeJSONRejects(t *testing.T) {
 		{"fp16 number", oneInput(TypeFP16, 1), input("FP16", "[1]", "[1.0]"), "FP16 input \"x\" must be sent as binary"},
 		{"bf16 number", oneInput(TypeBF16, 1), input("BF16", "[1]", "[1.0]"), "BF16 input \"x\" must be sent as binary"},
 		{"bytes number", oneInput(TypeBytes, 1), input("BYTES", "[1]", "[1]"), "BYTES must be a string"},
+		{"bytes with a zero byte", oneInput(TypeBytes, 2), input("BYTES", "[2]", `["ok","a\u0000b"]`), "value 1: a BYTES element has a zero byte"},
+		{"too many bytes elements", oneInput(TypeBytes, -1), input("BYTES", "[1048577]", `[""`+strings.Repeat(`,""`, 1<<20)+"]"), "have 1048577 elements and the limit is 1048576"},
 		{"unknown datatype", oneInput(TypeFP32, 1), input("FP8", "[1]", "[1]"), `unknown datatype "FP8"`},
 		{"datatype mismatch", oneInput(TypeFP32, 1), input("FP64", "[1]", "[1]"), "model expects FP32"},
 		{"shape rank mismatch", addSignature(), `{"inputs":[{"name":"A","shape":[6],"datatype":"FP32","data":[1,2,3,4,5,6]},{"name":"B","shape":[2,3],"datatype":"FP32","data":[1,2,3,4,5,6]}]}`, "rank 1 and the model expects 2"},
@@ -255,6 +258,7 @@ func TestDecodeBinaryRejects(t *testing.T) {
 		{"bytes length overruns", oneInput(TypeBytes, 2), bytesHeader(len(overrun)), overrun, "length overruns"},
 		{"bytes length cut short", oneInput(TypeBytes, 2), bytesHeader(8), append(bytesElements("ok"), 1, 0), "cut short"},
 		{"bytes count mismatch", oneInput(TypeBytes, 2), bytesHeader(6), bytesElements("ok"), "has 1 elements and the shape needs 2"},
+		{"bytes with a zero byte", oneInput(TypeBytes, 2), bytesHeader(11), bytesElements("ok", "\x00"), "zero byte"},
 		{"string binary size", oneInput(TypeBool, 1), `{"inputs":[{"name":"x","shape":[1],"datatype":"BOOL","parameters":{"binary_data_size":"1"}}]}`, []byte{1}, "non-negative integer"},
 		{"negative binary size", oneInput(TypeBool, 1), `{"inputs":[{"name":"x","shape":[1],"datatype":"BOOL","parameters":{"binary_data_size":-1}}]}`, []byte{1}, "non-negative integer"},
 	}

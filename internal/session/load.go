@@ -259,12 +259,15 @@ func (r *Repository) openVersions(cfg Config, item *loadedModel, discovered disc
 		r.mu.Lock()
 		item.track(version.Version, 1)
 		r.mu.Unlock()
+		opened = append(opened, running)
+		if err = running.checkElements(); err != nil {
+			r.retire(item, opened)
+			return nil, err
+		}
 		if err = running.warm(); err != nil {
-			opened = append(opened, running)
 			r.retire(item, opened)
 			return nil, fmt.Errorf("warm up model: %w", err)
 		}
-		opened = append(opened, running)
 	}
 	return opened, nil
 }

@@ -44,6 +44,8 @@ func TestSessions(t *testing.T) {
 	t.Run("vocab", testVocab)
 	t.Run("filename", testFilename)
 	t.Run("failed version", testFailedVersion)
+	t.Run("datatypes", testDatatypes)
+	t.Run("unsupported datatypes", testUnsupportedDatatypes)
 	t.Run("provider", testProvider)
 	t.Run("cuda provider", testCUDAProvider)
 	t.Run("slot", testSlot)

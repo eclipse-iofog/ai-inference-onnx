@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // NoHeaderLength means the request had no Inference-Header-Content-Length header.
@@ -159,7 +160,7 @@ func decodeInputs(sig Signature, raw json.RawMessage, suffix []byte, framed bool
 			}
 			t.Data = suffix[offset : offset+size : offset+size]
 			offset += size
-			if err := CheckData(t.Datatype, t.Shape, t.Data); err != nil {
+			if err := CheckInput(t.Datatype, t.Shape, t.Data); err != nil {
 				return nil, invalidf("input %q: %v", name, err)
 			}
 		case hasData:
@@ -178,6 +179,9 @@ func decodeInputs(sig Signature, raw json.RawMessage, suffix []byte, framed bool
 		if !ok {
 			return nil, invalidf("missing input %q", sig.Inputs[i].Name)
 		}
+	}
+	if err := CheckTextElements(out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -420,6 +424,9 @@ func appendJSONValue(out []byte, d Datatype, tok json.Token) ([]byte, error) {
 		}
 		if uint64(len(s)) > math.MaxUint32 {
 			return out, errors.New("BYTES element is too long")
+		}
+		if strings.IndexByte(s, 0) >= 0 {
+			return out, errors.New("a BYTES element has a zero byte, which the model runtime cannot read")
 		}
 		out = appendUint(out, uint64(len(s)), bytesLengthSize)
 		return append(out, s...), nil

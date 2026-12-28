@@ -24,7 +24,7 @@ A number that does not fit the declared type is 400. An `INT64` or `UINT64` outs
 
 Binary layout is little-endian, row-major, with no stride. `BOOL` is one byte, `0` or `1`. One element is 1, 2, 4, or 8 bytes for the fixed-size types. `FP32` is 4 bytes, so shape `[2, 3]` is 24 bytes.
 
-`BYTES` in JSON is an array of strings. `BYTES` in binary is a 4-byte little-endian length, then that many bytes, repeated once per element.
+`BYTES` in JSON is an array of strings. `BYTES` in binary is a 4-byte little-endian length, then that many bytes, repeated once per element. An element may not contain a zero byte.
 
 ## Put the input bytes after the JSON
 

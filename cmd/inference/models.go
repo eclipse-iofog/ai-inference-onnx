@@ -417,7 +417,7 @@ func (m *modelRuntime) slot(name, version string, revision uint64) batch.Slot {
 		}
 		tensors := make([]batch.Tensor, len(outputs))
 		for i, out := range outputs {
-			tensors[i] = batch.Tensor{Name: out.Name, Shape: out.Shape, Data: out.Buffer.Data}
+			tensors[i] = batch.Tensor{Name: out.Name, Datatype: batch.Datatype(out.Datatype), Shape: out.Shape, Data: out.Buffer.Data}
 		}
 		release := func() {
 			for _, out := range outputs {

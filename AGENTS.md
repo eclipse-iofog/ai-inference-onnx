@@ -16,6 +16,7 @@ internal/grpcapi
 internal/natsapi
 internal/metrics
 internal/ort                   thin wrapper over the official Go bindings
+internal/testmodel             small ONNX models that tests build
 api/openinference/v2/          protocol buffers, generated during the build
 testdata/models/               one small ONNX file, committed
 dashboard/                     second module, its own command and internal packages

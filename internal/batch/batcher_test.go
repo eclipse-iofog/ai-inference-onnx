@@ -627,3 +627,19 @@ func TestSplitBytesRows(t *testing.T) {
 		t.Fatal("an output without the stacked rows was split")
 	}
 }
+
+func TestStackLimitsTextElements(t *testing.T) {
+	pool := newRecordingPool(t)
+	b := &Batcher{cfg: Config{Pool: pool}}
+	caller := func(rows int64, elements ...string) *waiter {
+		return &waiter{rows: rows, inputs: []Tensor{{Name: "x", Datatype: TypeBytes, Shape: []int64{rows, 1}, Data: bytesElements(elements...)}}}
+	}
+	inputs, buffers, ok := b.stack([]*waiter{caller(2, "ab", ""), caller(1, "c")})
+	if !ok || !slices.Equal(inputs[0].Shape, []int64{3, 1}) || !bytes.Equal(inputs[0].Data, bytesElements("ab", "", "c")) {
+		t.Fatalf("stacked %v %+v", ok, inputs)
+	}
+	b.putAll(buffers)
+	if _, _, ok = b.stack([]*waiter{caller(maxTextElements), caller(1, "c")}); ok {
+		t.Fatal("stacked more text elements than one run may have")
+	}
+}

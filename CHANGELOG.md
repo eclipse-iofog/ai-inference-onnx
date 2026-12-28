@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **FP16, BF16 and text:** Models with these inputs or outputs now work on REST, gRPC and NATS, as the docs say. Before, such a model was `UNAVAILABLE`, or it was `READY` and every call was 500. The text inputs of one request may have at most 1,048,576 elements together, and an element with a zero byte is 400.
+- **Other types:** A model with an input or output that no request can carry, such as a sequence or a map, is `UNAVAILABLE` with a reason that names it. Before, it could be `READY` and every call was 500.
 - **config.pbtxt:** A change to only `max_batch_size` or `max_queue_delay_microseconds` was ignored until the model file changed. It now applies without a load.
 - **Reload:** A call that waited for the execution slot while its model was replaced could fail with 500.
 - **Memory:** The memory of a replaced or removed model goes back to the system. Before, the process kept much of it and grew with each replacement.
