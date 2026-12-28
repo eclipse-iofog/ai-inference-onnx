@@ -36,7 +36,8 @@ On Darwin, `make quality-linux` is the Linux parity path. It runs the Linux vet,
 ## Testing
 
 - `make test` is the race-detector suite that does not load a session. It runs in both modules.
-- A test that loads a session needs `ORT_LIB_PATH` set to the ONNX Runtime shared library file.
+- A test that loads a session needs `ORT_LIB_PATH` set to the ONNX Runtime shared library file. `make test-runtime` runs those tests.
+- `make bench` prints benchmarks for tensor decoding, encoding, and one session run. It needs `ORT_LIB_PATH` too. CI prints the same benchmarks in the job summary.
 - Add or extend tests for new behavior. Prefer table-driven tests next to the code they cover.
 
 ## Pull requests

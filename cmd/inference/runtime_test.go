@@ -169,7 +169,7 @@ func TestRuntimeMissingLibraryStaysUp(t *testing.T) {
 	}
 	var runtimeLogged bool
 	for _, line := range decodeLog(t, proc.stdout.String()) {
-		if strings.EqualFold(line.Level, "error") && strings.Contains(line.Msg, "runtime:") {
+		if strings.EqualFold(line.Level, "error") && line.Msg == "runtime" {
 			runtimeLogged = true
 			break
 		}
