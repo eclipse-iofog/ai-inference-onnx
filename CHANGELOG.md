@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0-rc.3]
+
 ### Changed
 
 - **Telemetry:** The engine turns off the telemetry of ONNX Runtime, which is on by default in the library. Earlier versions connect to `mobile.events.data.microsoft.com` after the start and send usage data to Microsoft. In those versions, set `ORT_DISABLE_TELEMETRY` to `1`. To turn the telemetry on, set it to `0`.
