@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Images:** The image builds try a download again when it fails, so one dropped connection does not stop a release.
+
 ## [v0.2.0-rc.2]
 
 This version has the changes of v0.2.0-rc.1. No engine image was published for v0.2.0-rc.1.
