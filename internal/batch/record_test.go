@@ -248,11 +248,12 @@ func TestFailureReasons(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if n := r.slot.callCount(); n != 1 {
+		// The stack ran once, and then each caller ran alone.
+		if n := r.slot.callCount(); n != 3 {
 			t.Fatalf("slot called %d times", n)
 		}
 		assertFailure(t, reg, metrics.ReasonBackend, 2)
-		assertCounts(t, reg, 0, 0, 1)
+		assertCounts(t, reg, 0, 0, 3)
 	})
 
 	t.Run("bad tensor", func(t *testing.T) {

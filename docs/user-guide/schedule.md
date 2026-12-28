@@ -25,6 +25,8 @@ Two waiting requests share a batch when all of the following hold:
 
 The server stacks them on axis 0, in arrival order, runs the stack once, and splits the outputs back by row. A request that does not fit the request at the head of the queue waits for the next batch.
 
+When the runtime fails a batch, or the outputs cannot be split by request, the server runs each of its requests alone, one after another. A request that the model rejects then fails with its own error, and the others get their results, later than usual because the runs share one slot. The log has a `warn` line `batch` with `"retry":"alone"`. When most batches of a model fail this way, set its `max_batch_size` to 1. The model may not support batches although its dimensions say so.
+
 ## When the batch runs
 
 A batch is formed when a slot is free. While every slot is taken, requests wait and can share the next batch.

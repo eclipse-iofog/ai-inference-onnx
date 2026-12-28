@@ -367,6 +367,21 @@ func (b *Batcher) run(batch []*waiter) {
 		}
 		return
 	}
+	live := b.dropCanceled(batch)
+	if len(live) > 1 {
+		if b.runStacked(live) {
+			return
+		}
+		live = b.dropCanceled(live)
+	}
+	for len(live) > 0 {
+		b.runAlone(live[0])
+		live = b.dropCanceled(live[1:])
+	}
+}
+
+// dropCanceled answers the callers that are gone and returns the others.
+func (b *Batcher) dropCanceled(batch []*waiter) []*waiter {
 	var skipped []*waiter
 	live := make([]*waiter, 0, len(batch))
 	for _, w := range batch {
@@ -382,12 +397,7 @@ func (b *Batcher) run(batch []*waiter) {
 			w.done <- outcome{err: w.ctx.Err()}
 		}
 	}
-	if len(live) > 1 && b.runStacked(live) {
-		return
-	}
-	for _, w := range live {
-		b.runAlone(w)
-	}
+	return live
 }
 
 // runAlone passes one caller's tensors to the slot without a copy.
@@ -408,7 +418,8 @@ func (b *Batcher) runAlone(w *waiter) {
 }
 
 // runStacked concatenates the callers on axis 0 into pool buffers, runs once, and splits the outputs back.
-// It reports false, without calling the slot, when the pool cannot hold the stacked inputs or they have too many texts.
+// It reports false when the callers must run alone: the pool cannot hold the stacked inputs, they have too many texts, or the run failed.
+// One bad request fails a whole stack, and only a run of its own shows which one it was.
 func (b *Batcher) runStacked(live []*waiter) bool {
 	inputs, buffers, ok := b.stack(live)
 	if !ok {
@@ -419,7 +430,6 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 	outputs, release, err := b.cfg.Slot(ctx, inputs)
 	stop()
 	b.putAll(buffers)
-	b.logRun(start, live, err)
 	var responses []*Reply
 	if err == nil {
 		responses, err = b.split(live, outputs)
@@ -428,6 +438,12 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 		release()
 	}
 	end := b.cfg.Clock.Now()
+	if Status(err).ErrorKind == errorKindRuntime {
+		b.logRetry(live, err)
+		b.recordRun(end.Sub(start))
+		return false
+	}
+	b.logRun(start, live, err)
 	b.recordEach(err == nil || failureRan(err), end.Sub(start), start, end, live, func(w *waiter) error {
 		if err == nil {
 			return nil
@@ -560,6 +576,24 @@ func mergedContext(live []*waiter) (context.Context, func()) {
 		}
 		cancel()
 	}
+}
+
+// logRetry records a stacked run that failed and whose callers now run alone. Each of those runs has its own line.
+func (b *Batcher) logRetry(live []*waiter, err error) {
+	if b.cfg.Logger == nil {
+		return
+	}
+	attrs := []any{
+		"model", b.cfg.Key.Model,
+		"version", b.cfg.Key.Version,
+		"requests", len(live),
+	}
+	if ids := requestIDs(live); len(ids) > 0 {
+		attrs = append(attrs, "id", ids)
+	}
+	result := Status(err)
+	attrs = append(attrs, "error", result.Message, "error_kind", result.ErrorKind, "retry", "alone")
+	b.cfg.Logger.WarnContext(live[0].ctx, "batch", attrs...)
 }
 
 func (b *Batcher) logRun(start time.Time, ran []*waiter, err error) {
