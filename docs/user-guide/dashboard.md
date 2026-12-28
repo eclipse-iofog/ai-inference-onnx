@@ -29,6 +29,8 @@ Start here. **Needs attention** lists what is wrong, the most serious first:
 
 The figures are for all engines together, without those that send no data. The graphs also keep what a silent engine sent before. **Failed** is the share of requests that did not return a result. **Time per request** is the average, split into waiting in the queue and running the model.
 
+**95% finish within** is the time that 95% of the requests with a result did not exceed. It is an estimate from the [request time histogram](../reference/metrics.md), so it lies between two bounds of that histogram, and `>` means longer than the last bound of 30 seconds. An average hides a few slow requests, and this figure shows them. It is a dash when an engine that is too old to report it finished requests in these 15 minutes.
+
 ## Engines
 
 One row per engine, with a filter and a search over the engine, application, node, and engine ID. The states are:
@@ -61,6 +63,8 @@ Failed requests have a reason: `REJECTED` (the queue is full, or the request tim
 The table below the graphs has one row per model version. **Average batch** is `inference_count` divided by `inference_exec_count` in the last 15 minutes. A model name limits the page to that model.
 
 A long wait with a short run means that the batch size, the delay, the number of parallel runs, or the arrival rate holds requests back. [How a request is scheduled](schedule.md) describes that queue.
+
+**Waiting now** shows the waiting requests and the room in the queue, `QUEUE_CAPACITY`, for example `7 of 8`. **Request memory** is the share of `MAX_INFLIGHT_BYTES` that is reserved for the requests of all models. A request can reserve more than its size, above all on gRPC: see [Request limits](../reference/configuration.md#request-limits). Both are the values at the newest snapshot, so a short peak between two snapshots is not visible. They turn amber at 80%. When the queue or this memory is full, the engine refuses requests with 503, or `UNAVAILABLE` on gRPC. **Load time** is how long the last successful load of the version took, with the warm-up run if there was one.
 
 ## Theme
 

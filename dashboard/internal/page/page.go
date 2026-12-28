@@ -128,6 +128,8 @@ type timeCell struct {
 	Known bool
 	Value string
 	Bar   template.HTML
+	// Most is the time within which most requests finish. It is empty when it is not known.
+	Most string
 }
 
 type engineRow struct {
@@ -167,6 +169,7 @@ type modelRow struct {
 	Failed  cell
 	Waiting cell
 	Batch   string
+	Load    string
 	Time    timeCell
 }
 
@@ -508,6 +511,35 @@ func timeFigure(t totals) figure {
 	return out
 }
 
+// mostShare is the share of requests that the pages give a time for.
+const mostShare = 0.95
+
+// most returns the time within which 95% of the requests that returned a result finished.
+func (t totals) most() (string, bool) {
+	if !t.known {
+		return "", false
+	}
+	ms, over, known := t.times.quantile(mostShare)
+	if !known {
+		return "", false
+	}
+	if over {
+		return ">" + formatMS(ms), true
+	}
+	return formatMS(ms), true
+}
+
+func mostFigure(t totals) figure {
+	out := figure{Label: "95% finish within", Value: none, Note: "No finished requests"}
+	if t.times.partial {
+		out.Note = "An older engine does not report it"
+	}
+	if value, known := t.most(); known {
+		out.Value, out.Unit, out.Note = value, "ms", "Requests with a result"
+	}
+	return out
+}
+
 func overviewFigures(engines []engineState) []figure {
 	var sum totals
 	conditions := map[condition]int{}
@@ -535,6 +567,7 @@ func overviewFigures(engines []engineState) []figure {
 		rateFigure(sum),
 		failedFigure(sum),
 		timeFigure(sum),
+		mostFigure(sum),
 	}
 }
 
@@ -579,6 +612,9 @@ func engineFigures(eng engineState, model string) []figure {
 	sum := totalsOf(eng.steps, onlyModel(model))
 	pending := waiting(eng.Models, onlyModel(model))
 	queue := figure{Label: "Waiting now", Value: group(pending), Unit: "requests", Note: "The queue is empty"}
+	if eng.QueueCapacity > 0 {
+		queue.Note = "Room for " + group(float64(eng.QueueCapacity)) + " per model"
+	}
 	if pending > 0 {
 		busy := map[string]bool{}
 		for _, item := range eng.Models {
@@ -591,7 +627,31 @@ func engineFigures(eng engineState, model string) []figure {
 			queue.Note = fmt.Sprintf("For %d models", len(busy))
 		}
 	}
-	return []figure{rateFigure(sum), failedFigure(sum), timeFigure(sum), queue}
+	for _, item := range eng.Models {
+		if onlyModel(model).has(keyOf(item)) && nearlyFull(float64(item.Pending), eng.QueueCapacity) {
+			queue.Class = "is-warning"
+		}
+	}
+	return []figure{rateFigure(sum), failedFigure(sum), timeFigure(sum), mostFigure(sum), queue, bytesFigure(eng)}
+}
+
+// bytesFigure is for the whole engine, because all models share the room for request bytes.
+func bytesFigure(eng engineState) figure {
+	out := figure{Label: "Request memory", Value: none, Note: "This engine does not report it"}
+	if eng.BytesLimit == 0 {
+		return out
+	}
+	out.Value, out.Unit = formatPercent(float64(eng.Bytes), float64(eng.BytesLimit)), "%"
+	out.Note = formatMiB(eng.Bytes) + " of " + formatMiB(eng.BytesLimit) + " MiB reserved"
+	if nearlyFull(float64(eng.Bytes), eng.BytesLimit) {
+		out.Class = "is-warning"
+	}
+	return out
+}
+
+// nearlyFull reports whether at least 80% of a limit is used. A limit of zero is not known.
+func nearlyFull(used float64, limit uint64) bool {
+	return limit > 0 && used >= 0.8*float64(limit)
 }
 
 // Tables
@@ -617,7 +677,11 @@ func timeOf(t totals, top float64) timeCell {
 	}
 	run, _ := t.perRequest(t.compute)
 	wait, _ := t.perRequest(t.queue)
-	return timeCell{Known: true, Value: formatMS(ms) + " ms", Bar: timeBar(run, wait, top)}
+	out := timeCell{Known: true, Value: formatMS(ms) + " ms", Bar: timeBar(run, wait, top)}
+	if value, ok := t.most(); ok {
+		out.Most = value + " ms"
+	}
+	return out
 }
 
 // longest returns the longest time per request, which is the full width of the bars in a table.
@@ -754,6 +818,7 @@ func modelRowOf(k key, state, reason string, sum totals, pending, top float64) m
 		Failed:  failedCell(sum),
 		Waiting: cell{Text: group(pending)},
 		Batch:   none,
+		Load:    none,
 		Time:    timeOf(sum, top),
 	}
 	if state != store.StateLoading {
@@ -790,6 +855,15 @@ func engineModels(eng engineState, model string) []modelRow {
 	for i, item := range items {
 		row := modelRowOf(keyOf(item), item.State, item.Reason, sums[i], float64(item.Pending), top)
 		row.Href = enginePath(eng.ServerID, item.Name)
+		if item.LoadTime > 0 {
+			row.Load = formatSeconds(item.LoadTime)
+		}
+		if eng.QueueCapacity > 0 {
+			row.Waiting.Text += " of " + group(float64(eng.QueueCapacity))
+			if nearlyFull(float64(item.Pending), eng.QueueCapacity) {
+				row.Waiting.Class = "is-warning"
+			}
+		}
 		out = append(out, row)
 	}
 	return out

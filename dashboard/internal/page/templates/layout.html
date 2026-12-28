@@ -62,7 +62,7 @@
 </div>
 {{end}}
 
-{{define "time"}}{{if .Known}}<div class="time"><span class="time-value">{{.Value}}</span>{{.Bar}}</div>{{else}}<span class="muted">No requests</span>{{end}}{{end}}
+{{define "time"}}{{if .Known}}<div class="time"><span class="time-value">{{.Value}}</span>{{.Bar}}</div>{{if .Most}}<div class="sub">95% within {{.Most}}</div>{{end}}{{else}}<span class="muted">No requests</span>{{end}}{{end}}
 
 {{define "time-legend"}}<ul class="legend muted"><li><svg width="12" height="8" aria-hidden="true"><rect class="run" width="12" height="8" rx="2"/></svg>Running the model</li><li><svg width="12" height="8" aria-hidden="true"><rect class="wait" width="12" height="8" rx="2"/></svg>Waiting in the queue</li></ul>
 {{end}}

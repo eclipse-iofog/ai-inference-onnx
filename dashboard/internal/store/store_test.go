@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -467,6 +468,49 @@ func TestRuntimeFields(t *testing.T) {
 	eng, ok := s.Lookup("engine-a")
 	if !ok || eng.ORTVersion != "1.31.0" || len(eng.ExecutionProviders) != 2 || eng.ExecutionProviders[0] != "TensorrtExecutionProvider" || eng.ExecutionProviders[1] != "CUDAExecutionProvider" {
 		t.Fatalf("runtime %+v %q", eng.ExecutionProviders, eng.ORTVersion)
+	}
+}
+
+func TestSpreadAndLimitFields(t *testing.T) {
+	with := func(bounds, buckets, more string) []byte {
+		body := strings.Replace(fixtureEngineA, `"live": true,`, `"live": true, "inference_request_seconds_le": `+bounds+`,`+more, 1)
+		return []byte(strings.Replace(body, `"inference_model_ready": 1`, `"inference_model_ready": 1, "inference_model_load_seconds": 1.5, "inference_request_seconds_bucket": `+buckets, 1))
+	}
+	s := New(fixtureAt)
+	if !s.Accept(with(`[0.0005, 1]`, `[1, 1, 2]`, `"inference_queue_capacity": 8, "inference_inflight_bytes": 5, "inference_inflight_bytes_limit": 10,`)) {
+		t.Fatal("snapshot was dropped")
+	}
+	eng, _ := s.Lookup("engine-a")
+	model := eng.Models[0]
+	if eng.QueueCapacity != 8 || eng.Bytes != 5 || eng.BytesLimit != 10 || model.LoadTime != 1500*time.Millisecond {
+		t.Fatalf("limits %+v", eng)
+	}
+	if !slices.Equal(eng.Samples[0].Bounds, []float64{0.0005, 1}) || !slices.Equal(model.Buckets, []uint64{1, 1, 2}) {
+		t.Fatalf("spread %v %v", eng.Samples[0].Bounds, model.Buckets)
+	}
+	rising := make([]string, boundLimit+1)
+	for i := range rising {
+		rising[i] = strconv.Itoa(i + 1)
+	}
+	for name, body := range map[string][]byte{
+		"bounds fall":         with(`[1, 0.5]`, `[1, 1, 2]`, ""),
+		"bound is zero":       with(`[0, 1]`, `[1, 1, 2]`, ""),
+		"bound is too large":  with(`[1, 1e999]`, `[1, 1, 2]`, ""),
+		"bounds are text":     with(`"1"`, `[1, 1, 2]`, ""),
+		"too many bounds":     with(`[`+strings.Join(rising, ",")+`]`, `[0`+strings.Repeat(",0", len(rising))+`]`, ""),
+		"counts fall":         with(`[0.5, 1]`, `[2, 1, 2]`, ""),
+		"a count is missing":  with(`[0.5, 1]`, `[1, 2]`, ""),
+		"count is a fraction": with(`[0.5, 1]`, `[1, 1.5, 2]`, ""),
+		"counts, no bounds":   with(`[]`, `[1]`, ""),
+		"capacity is text":    with(`[0.5, 1]`, `[1, 1, 2]`, `"inference_queue_capacity": "8",`),
+		"bytes are negative":  with(`[0.5, 1]`, `[1, 1, 2]`, `"inference_inflight_bytes": -1,`),
+		"limit is null":       with(`[0.5, 1]`, `[1, 1, 2]`, `"inference_inflight_bytes_limit": null,`),
+		"load is negative":    bytes.Replace(with(`[0.5, 1]`, `[1, 1, 2]`, ""), []byte("1.5"), []byte("-1"), 1),
+		"load is too long":    bytes.Replace(with(`[0.5, 1]`, `[1, 1, 2]`, ""), []byte("1.5"), []byte("1e300"), 1),
+	} {
+		if New(fixtureAt).Accept(body) {
+			t.Errorf("%s: the snapshot was kept", name)
+		}
 	}
 }
 

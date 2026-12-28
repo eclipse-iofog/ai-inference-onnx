@@ -52,6 +52,73 @@ func onlyModel(name string) match {
 	return func(other key) bool { return other.name == name }
 }
 
+// spread counts requests by the time they took. Its zero value has no requests.
+type spread struct {
+	// bounds are the upper bounds in seconds.
+	bounds []float64
+	// within counts the requests that took at most each bound, and then all of them.
+	within []float64
+	// partial is true when some requests have no count, or have counts for other bounds. No share is known then.
+	partial bool
+}
+
+// add adds o. It does not change the slices of o.
+func (s *spread) add(o spread) {
+	s.partial = s.partial || o.partial
+	switch {
+	case o.empty():
+	case s.empty():
+		s.bounds, s.within = o.bounds, slices.Clone(o.within)
+	case !slices.Equal(s.bounds, o.bounds):
+		s.partial = true
+	default:
+		for i, n := range o.within {
+			s.within[i] += n
+		}
+	}
+}
+
+func (s spread) empty() bool {
+	return len(s.within) == 0 || s.within[len(s.within)-1] <= 0
+}
+
+// quantile returns the time in milliseconds within which the share q of the requests finished.
+// It assumes that the requests between two bounds are spread evenly, as histogram_quantile in Prometheus does.
+// over is true when the time is longer than the last bound, and the last bound is returned then.
+func (s spread) quantile(q float64) (ms float64, over, known bool) {
+	if s.partial || s.empty() {
+		return 0, false, false
+	}
+	want := q * s.within[len(s.within)-1]
+	lower, below := 0.0, 0.0
+	for i, bound := range s.bounds {
+		if n := s.within[i]; n >= want {
+			return (lower + (bound-lower)*(want-below)/(n-below)) * 1000, false, true
+		}
+		lower, below = bound, s.within[i]
+	}
+	return lower * 1000, true, true
+}
+
+// spreadOf returns the increase between two snapshots of one version. It returns false when a count went down.
+// Counts that appear, disappear, or change their bounds are a restart with another version of the engine, so it returns false too.
+func spreadOf(older, newer store.Model, before, after []float64) (spread, bool) {
+	if len(older.Buckets) != len(newer.Buckets) || !slices.Equal(before, after) {
+		return spread{}, false
+	}
+	if len(newer.Buckets) == 0 {
+		return spread{partial: newer.Success > older.Success}, true
+	}
+	out := spread{bounds: after, within: make([]float64, len(newer.Buckets))}
+	for i, n := range newer.Buckets {
+		if n < older.Buckets[i] {
+			return spread{}, false
+		}
+		out.within[i] = float64(n - older.Buckets[i])
+	}
+	return out, true
+}
+
 // totals are counter increases. Durations are microseconds.
 type totals struct {
 	// known is false when no two snapshots could be compared.
@@ -60,6 +127,8 @@ type totals struct {
 	rejected, canceled, backend, other float64
 	request, queue, compute            float64
 	inferences, runs                   float64
+	// times is how the time of the successful requests is spread.
+	times spread
 	// rate is requests per second. Rates of several engines are added.
 	rate float64
 	// elapsed is the longest time that the totals cover.
@@ -95,6 +164,7 @@ func (t *totals) add(o totals) {
 	t.compute += o.compute
 	t.inferences += o.inferences
 	t.runs += o.runs
+	t.times.add(o.times)
 	t.rate += o.rate
 	t.elapsed = max(t.elapsed, o.elapsed)
 }
@@ -142,7 +212,11 @@ func stepsOf(samples []store.Sample) []step {
 			if !ok {
 				continue
 			}
-			if d, ok := increase(old, item); ok {
+			d, ok := increase(old, item)
+			if !ok {
+				continue
+			}
+			if d.times, ok = spreadOf(old, item, older.Bounds, newer.Bounds); ok {
 				st.by[keyOf(item)] = d
 			}
 		}
@@ -233,6 +307,7 @@ func buckets(engines [][]step, m match, end time.Time) []totals {
 		spread := func(d totals, from, to, until time.Time) {
 			even := d
 			even.rejected, even.canceled, even.backend, even.other = 0, 0, 0, 0
+			even.times = spread{}
 			for b := max(0, int(from.Sub(start)/bucketWidth)); b < bucketCount; b++ {
 				left := start.Add(time.Duration(b) * bucketWidth)
 				if !left.Before(until) {

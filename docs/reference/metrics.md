@@ -37,7 +37,7 @@ One success is one request that returned a result. A batch counts as one request
 | `inference_inflight_bytes` | gauge | Request bytes that are reserved for REST, gRPC, and NATS now. It has no labels |
 | `inference_inflight_bytes_limit` | gauge | `maxInflightBytes`. It has no labels |
 
-The series that end in `_us` are counters of microseconds. The histograms that end in `_seconds` count seconds. No histogram is in the snapshot. Each model version that serves has about 75 series.
+The series that end in `_us` are counters of microseconds. The histograms that end in `_seconds` count seconds. Of the histograms, only the request time is in the snapshot. Each model version that serves has about 75 series.
 
 The time to read a request body, to decode it, and to send the reply is in no series.
 
@@ -80,4 +80,16 @@ These KServe histogram names are not published: `request_preprocess_seconds`, `r
 
 Every 10 seconds, and again when a model changes state, the engine publishes one JSON snapshot on `inference.metrics.engines.<serverId>`. The interval is `metricsInterval`. Core NATS, no reply. A subscriber that is down drops the sample. The device does not store it.
 
-The dashboard subscribes to `inference.metrics.engines.`. There is no queue group, so two dashboards both receive every snapshot. The document uses schema `1` and the counter names above. It carries server live and ready, and `nats_connected`. It also carries each model's state and reason. `execution_providers` is the provider chain in the order the process appended it. `ort_version` is the ONNX Runtime version of the loaded library. An empty array and an empty string mean that library did not load. It does not carry tensors. How `serverId` is chosen is described in [configuration](configuration.md).
+The dashboard subscribes to `inference.metrics.engines.`. There is no queue group, so two dashboards both receive every snapshot. The document uses schema `1` and the counter names above. It carries server live and ready, and `nats_connected`. It also carries each model's state and reason. `execution_providers` is the provider chain in the order the process appended it. `ort_version` is the ONNX Runtime version of the loaded library. An empty array and an empty string mean that library did not load. It does not carry tensors.
+
+An engine of version 0.1.1 does not send the fields below, so a reader must accept a snapshot without them:
+
+| Field | Place | Meaning |
+|---|---|---|
+| `inference_request_seconds_le` | engine | Upper bounds of the request time histogram, in seconds, without `+Inf` |
+| `inference_request_seconds_bucket` | model | Requests that finished within each bound, and then all of them. The counts are cumulative |
+| `inference_model_load_seconds` | model | As above. It is absent until the version was loaded once |
+| `inference_queue_capacity` | engine | As above |
+| `inference_inflight_bytes`, `inference_inflight_bytes_limit` | engine | As above, at the moment of the snapshot |
+
+How `serverId` is chosen is described in [configuration](configuration.md).

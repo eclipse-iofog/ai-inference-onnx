@@ -63,6 +63,23 @@ func formatPercent(part, total float64) string {
 	}
 }
 
+// formatSeconds writes a duration in seconds with one decimal below 10.
+func formatSeconds(d time.Duration) string {
+	switch s := d.Seconds(); {
+	case s < 0.05:
+		return "<0.1 s"
+	case s < 9.95:
+		return strconv.FormatFloat(s, 'f', 1, 64) + " s"
+	default:
+		return group(s) + " s"
+	}
+}
+
+// formatMiB writes bytes as MiB without the unit.
+func formatMiB(bytes uint64) string {
+	return formatRate(float64(bytes) / (1 << 20))
+}
+
 // group writes v as a whole number with a comma between thousands.
 func group(v float64) string {
 	digits := strconv.FormatFloat(math.Round(v), 'f', 0, 64)
