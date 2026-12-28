@@ -18,6 +18,8 @@ const (
 	sizeSlack = 64 << 10
 	// sliceCost is how many bytes one string or bytes value takes besides its content.
 	sliceCost = 24
+	// smallestBuffer is a size for which gRPC counts the references of a buffer.
+	smallestBuffer = 2 << 10
 )
 
 // incoming is a message that is measured before it is decoded.
@@ -30,11 +32,48 @@ type incoming struct {
 	err error
 }
 
-// codec is the default protobuf codec that measures an incoming message first.
+// codec is the default protobuf codec that measures an incoming message first and watches an outgoing one.
 type codec struct{ encoding.CodecV2 }
 
 func newCodec() codec {
 	return codec{encoding.GetCodecV2(encodingproto.Name)}
+}
+
+// outgoing is a reply whose delivery is watched.
+type outgoing struct {
+	message proto.Message
+	// queued is called with the size of the encoded reply when it is handed to gRPC.
+	// The function it returns is called when the reply was written to the connection, or was dropped.
+	queued func(size int) func()
+}
+
+// Marshal encodes v. gRPC gives the buffer of a reply back when the caller took it,
+// which is how the delivery of an outgoing value is noticed. That needs replies without compression,
+// because gRPC gives the buffer back early when it compresses.
+func (c codec) Marshal(v any) (mem.BufferSlice, error) {
+	out, ok := v.(*outgoing)
+	if !ok {
+		return c.CodecV2.Marshal(v)
+	}
+	// gRPC does not give small buffers back, so a small reply gets a larger one.
+	buf := mem.DefaultBufferPool().Get(max(proto.Size(out.message), smallestBuffer))
+	data, err := proto.MarshalOptions{UseCachedSize: true}.MarshalAppend((*buf)[:0], out.message)
+	if err != nil {
+		mem.DefaultBufferPool().Put(buf)
+		return nil, err
+	}
+	*buf = data
+	return mem.BufferSlice{mem.NewBuffer(buf, returned{done: out.queued(len(data))})}, nil
+}
+
+// returned is the pool of one buffer. It calls done when gRPC gives the buffer back.
+type returned struct{ done func() }
+
+func (returned) Get(size int) *[]byte { return mem.DefaultBufferPool().Get(size) }
+
+func (r returned) Put(buf *[]byte) {
+	mem.DefaultBufferPool().Put(buf)
+	r.done()
 }
 
 // Unmarshal decodes data into v. An incoming value reserves the bytes that the decoded message needs.

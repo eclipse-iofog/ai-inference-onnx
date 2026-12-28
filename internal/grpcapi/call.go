@@ -2,6 +2,7 @@ package grpcapi
 
 import (
 	"errors"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -32,6 +33,13 @@ const (
 	handshakeTimeout = 10 * time.Second
 	// closeWait is how long closed calls may take to return at shutdown.
 	closeWait = time.Second
+	// replyGrace is how long a caller may take besides batch.BodyTime to read a reply. The system buffers several
+	// megabytes of a connection and accepts more only when a good part of them was read. A slow caller needs this time for that.
+	replyGrace = 30 * time.Second
+	// writeWait is how long one write to a connection may be blocked.
+	writeWait = 60 * time.Second
+	// frameSize is the most bytes that gRPC sends for one call before it turns to the next one.
+	frameSize = 16 << 10
 	// idleTimeout is how long a connection without calls stays open.
 	idleTimeout = 120 * time.Second
 )
@@ -70,7 +78,7 @@ func (s *Server) serveCall(method grpc.MethodDesc, stream grpc.ServerStream) err
 		if err != nil {
 			return err
 		}
-		return stream.SendMsg(reply)
+		return s.send(stream, reply)
 	}
 	fullMethod, _ := grpc.Method(ctx)
 	// The model is not known yet, so only a caller without a valid credential is refused here.
@@ -102,7 +110,72 @@ func (s *Server) serveCall(method grpc.MethodDesc, stream grpc.ServerStream) err
 	if err != nil {
 		return err
 	}
-	return stream.SendMsg(reply)
+	return s.send(stream, reply)
+}
+
+// send hands reply to the connection. gRPC cannot take back one reply, so a caller that does not read in time loses its connection.
+func (s *Server) send(stream grpc.ServerStream, reply any) error {
+	message, ok := reply.(proto.Message)
+	conn := connOf(stream.Context())
+	if !ok || conn == nil {
+		return stream.SendMsg(reply)
+	}
+	stop := func() {}
+	err := stream.SendMsg(&outgoing{message: message, queued: func(size int) func() {
+		stop = conn.watch(int64(size), s.replyTime)
+		return stop
+	}})
+	if err != nil || stream.Context().Err() != nil {
+		// gRPC can lose the buffer of a call that ends at this moment, so nothing would stop the watch.
+		stop()
+	}
+	return err
+}
+
+// replyTime is how long a caller may take to read a reply when its connection carried size bytes meanwhile.
+func replyTime(size int64) time.Duration {
+	return replyGrace + batch.BodyTime(size)
+}
+
+// watch closes the connection when a reply of size bytes is not taken in the time that allowed gives for the bytes
+// that were written to the connection meanwhile. gRPC sends the replies of a connection in turns,
+// so bytes count only up to the point where this reply would have been sent among maxStreams others.
+// The caller of watch calls the function it returns once the reply was taken.
+func (c *trackedConn) watch(size int64, allowed func(int64) time.Duration) func() {
+	started, before := time.Now(), c.sent()
+	var mu sync.Mutex
+	var timer *time.Timer
+	taken := false
+	most := maxStreams * max(size, frameSize)
+	check := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if taken || c.closed.Load() {
+			return
+		}
+		if left := allowed(min(c.sent()-before, most)) - time.Since(started); left > 0 {
+			timer.Reset(left)
+			return
+		}
+		c.owner.late()
+		_ = c.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	timer = time.AfterFunc(allowed(0), check)
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		taken = true
+		timer.Stop()
+	}
+}
+
+// logSlowReader records that a connection is closed because its caller did not read a reply.
+func (s *Server) logSlowReader() {
+	if s.logger != nil {
+		s.logger.Warn("listener", "transport", "grpc", "error", "the caller did not read a reply in time, closing its connection")
+	}
 }
 
 // messageLimit returns the largest message the server reads.

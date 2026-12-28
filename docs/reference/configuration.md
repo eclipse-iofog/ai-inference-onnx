@@ -65,10 +65,12 @@ The limit covers request bytes. What finished requests leave behind comes on top
 | A whole body on REST, gRPC, and NATS | 10 seconds, plus 1 second for each 64 KiB |
 | The next slice of a NATS upload | 5 seconds |
 | Reading a reply on REST | 10 seconds, plus 1 second for each 64 KiB |
+| Reading a reply on gRPC | 40 seconds, plus 1 second for each 64 KiB |
+| One blocked write to a gRPC connection | 60 seconds |
 | An idle REST or gRPC connection | 120 seconds |
 | Open gRPC calls after a stop signal | 5 seconds, then they are closed |
 
-On gRPC the time limit counts the bytes that arrive on the connection. A JSON `parameters` object is at most 64 KiB. A gRPC message whose decoded size is more than twice `maxPayloadBytes` is `INVALID_ARGUMENT`.
+On gRPC the time limits count the bytes that the connection carries in that direction. A gRPC caller that does not read a reply in time loses its connection, with every call on it, because gRPC cannot take back one reply. The bytes of other replies on that connection count too, up to 100 times the size of the reply. A JSON `parameters` object is at most 64 KiB. A gRPC message whose decoded size is more than twice `maxPayloadBytes` is `INVALID_ARGUMENT`.
 
 One gRPC connection may have 100 calls open. A client library waits when it reaches that number.
 
@@ -95,7 +97,7 @@ The message is the event name. The detail is in attributes. A failure is an `err
 | Level | What it records |
 |---|---|
 | `info` | `start` with the safe settings. `listener` for HTTP, gRPC, and metrics. `runtime` with the ONNX Runtime version and the execution providers. `model` when a model is `READY` or a load starts. NATS connected, disconnected, or closed. `stopping` on a signal, and `stopped` when shutdown finishes. |
-| `warn` | A NATS retry. `model` when a model is `UNAVAILABLE`, including the load `reason`, or when new files could not load and the old model still serves. `auth` for each denied REST or gRPC call. `infer` when a caller is rejected. `cache` when the user cache directory cannot be read. `metrics` when a snapshot cannot be published. |
+| `warn` | A NATS retry. `model` when a model is `UNAVAILABLE`, including the load `reason`, or when new files could not load and the old model still serves. `auth` for each denied REST or gRPC call. `infer` when a caller is rejected. `listener` when a gRPC caller does not read a reply in time and its connection is closed. `cache` when the user cache directory cannot be read. `metrics` when a snapshot cannot be published. |
 | `error` | A step the process attempted and could not finish. The message is `configuration`, `authentication`, `listen`, `runtime`, `models`, `watch`, `serve`, `stop`, `nats`, or `infer` when a run did not finish. |
 | `debug` | `infer` for a call that finished, and `batch` for a run. Timing is `duration_us` on infer, and `queue_wait_us` and `run_us` on a batch. |
 
