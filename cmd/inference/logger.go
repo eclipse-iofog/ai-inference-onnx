@@ -57,6 +57,7 @@ func logStart(logger *slog.Logger, cfg config.Config) {
 		"knowledge_path", cfg.KnowledgePath,
 		"queue_capacity", cfg.QueueCapacity,
 		"max_payload_bytes", cfg.MaxPayloadBytes,
+		"max_inflight_bytes", cfg.MaxInflightBytes,
 		"intra_op_threads", cfg.IntraOpThreads,
 		"inter_op_threads", cfg.InterOpThreads,
 		"batch_delay_us", cfg.BatchDelayMicroseconds,

@@ -39,6 +39,7 @@ const (
 	sliceOverlap         = "upload slice arrived before the previous slice was answered"
 	uploadFinished       = "upload is already finished"
 	uploadStalled        = "upload stalled before its last slice"
+	uploadTooSlow        = "upload took too long"
 	uploadClosed         = "connection closed during the upload"
 	uploadCanceled       = "server is shutting down"
 )
@@ -92,6 +93,12 @@ func rendezvous(h *Handler, conn publisher, msg *nats.Msg, sub Subject, started 
 		h.refuseInfer(conn, msg, sub, started, err)
 		return
 	}
+	hold, err := h.cfg.Budget.Reserve(int64(len(msg.Data)) + int64(length))
+	if err != nil {
+		h.refuseInfer(conn, msg, sub, started, err)
+		return
+	}
+	defer hold.Release()
 	body, err := h.buffers().Get(len(msg.Data) + length)
 	if err != nil {
 		h.refuseInfer(conn, msg, sub, started, fmt.Errorf("reserve upload buffer: %w", err))
@@ -106,6 +113,7 @@ func rendezvous(h *Handler, conn publisher, msg *nats.Msg, sub Subject, started 
 		model:   sub.Model,
 		started: started,
 		body:    body,
+		hold:    hold,
 		header:  int64(len(msg.Data)),
 		filled:  copy(body, msg.Data),
 		slices:  make(chan *nats.Msg, 1),
@@ -137,6 +145,8 @@ type upload struct {
 	body   []byte
 	header int64
 	filled int
+	// hold covers body. It is released after wait returns.
+	hold *batch.Hold
 
 	// slices hands one slice at a time from the subscription to the waiting goroutine.
 	slices chan *nats.Msg
@@ -154,6 +164,7 @@ type upload struct {
 // A dropped connection abandons the upload, because a slice sent while it was down is lost.
 func (u *upload) wait(accept *nats.Msg, lost <-chan nats.Status) {
 	timer := u.h.after()(uploadStall)
+	whole := u.h.after()(batch.BodyTime(int64(len(u.body))))
 	u.h.send(u.conn, accept, http.StatusOK, nats.Header{HeaderAccept: []string{uploadPrefix + u.id}}, nil)
 	for {
 		select {
@@ -165,6 +176,9 @@ func (u *upload) wait(accept *nats.Msg, lost <-chan nats.Status) {
 			timer = next
 		case <-timer:
 			u.abort(nil, uploadStalled)
+			return
+		case <-whole:
+			u.abort(nil, uploadTooSlow)
 			return
 		case <-lost:
 			u.abort(nil, uploadClosed)
@@ -212,6 +226,7 @@ func (u *upload) take(m *nats.Msg) (next <-chan time.Time, done bool) {
 		return nil, true
 	}
 	u.filled += copy(u.body[u.filled:], m.Data)
+	u.h.cfg.Budget.Discard(len(m.Data))
 	if u.filled < len(u.body) {
 		next = u.h.after()(uploadStall)
 		if !u.release() {
@@ -252,7 +267,7 @@ func (u *upload) end() bool {
 func (u *upload) finish(last *nats.Msg) {
 	_ = u.sub.Unsubscribe()
 	defer u.h.buffers().Put(u.body)
-	encoded, id, err := u.h.execute(u.dir, u.chosen, u.body, u.header)
+	encoded, id, err := u.h.execute(u.dir, u.chosen, u.body, u.header, u.hold)
 	u.h.logInfer(u.model, u.chosen.Version, id, u.started, err)
 	if err != nil {
 		u.h.writeError(u.conn, last, err)

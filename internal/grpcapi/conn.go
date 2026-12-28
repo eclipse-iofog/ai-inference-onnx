@@ -1,0 +1,123 @@
+package grpcapi
+
+import (
+	"context"
+	"net"
+	"sync"
+	"sync/atomic"
+
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+)
+
+// trackedConn counts the bytes that arrive on one connection, so a call can tell a slow caller from a silent one.
+type trackedConn struct {
+	net.Conn
+	owner *trackedListener
+	read  atomic.Int64
+	// called is set once a call arrived on the connection.
+	called atomic.Bool
+}
+
+// Read counts the bytes it returns.
+func (c *trackedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}
+
+// Close closes the connection and forgets it.
+func (c *trackedConn) Close() error {
+	c.owner.mu.Lock()
+	delete(c.owner.conns, c)
+	c.owner.mu.Unlock()
+	return c.Conn.Close()
+}
+
+// trackedListener hands out tracked connections.
+type trackedListener struct {
+	net.Listener
+	mu    sync.Mutex
+	conns map[*trackedConn]struct{}
+}
+
+func trackListener(lis net.Listener) *trackedListener {
+	return &trackedListener{Listener: lis, conns: map[*trackedConn]struct{}{}}
+}
+
+// Accept returns the next connection.
+func (l *trackedListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	tracked := &trackedConn{Conn: conn, owner: l}
+	l.mu.Lock()
+	l.conns[tracked] = struct{}{}
+	l.mu.Unlock()
+	return tracked, nil
+}
+
+// closeUnused closes the connections on which no call has arrived.
+// gRPC does not start to shut down while one of them is still in its handshake.
+func (l *trackedListener) closeUnused() {
+	l.mu.Lock()
+	var unused []*trackedConn
+	for conn := range l.conns {
+		if !conn.called.Load() {
+			unused = append(unused, conn)
+		}
+	}
+	l.mu.Unlock()
+	for _, conn := range unused {
+		_ = conn.Close()
+	}
+}
+
+// trackedCredentials make the tracked connection of a call available in its context.
+type trackedCredentials struct {
+	credentials.TransportCredentials
+}
+
+type trackedInfo struct {
+	credentials.AuthInfo
+	conn *trackedConn
+}
+
+// ServerHandshake runs the handshake and adds the connection to its result.
+func (c trackedCredentials) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	conn, info, err := c.TransportCredentials.ServerHandshake(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tracked, ok := raw.(*trackedConn); ok {
+		info = trackedInfo{AuthInfo: info, conn: tracked}
+	}
+	return conn, info, nil
+}
+
+// Clone returns a copy.
+func (c trackedCredentials) Clone() credentials.TransportCredentials {
+	return trackedCredentials{c.TransportCredentials.Clone()}
+}
+
+// connOf returns the connection of the call in ctx, or nil when it is not tracked.
+func connOf(ctx context.Context) *trackedConn {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return nil
+	}
+	info, ok := p.AuthInfo.(trackedInfo)
+	if !ok {
+		return nil
+	}
+	return info.conn
+}
+
+// received returns the bytes that have arrived on the connection. A nil connection has none.
+func (c *trackedConn) received() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.read.Load()
+}

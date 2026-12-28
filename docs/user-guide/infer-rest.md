@@ -55,8 +55,9 @@ The error body is `{"error":"..."}`. It does not echo token claims.
 | 401 | The token is missing or invalid | No, until the credential is fixed |
 | 403 | The token is valid and its rule does not allow this call | No, until the rule allows `models/<name>/infer` |
 | 404 | The model or the version is unknown | No |
+| 408 | The body arrived too slowly (`request body did not arrive in time`) | Yes, on a faster connection |
 | 500 | The run did not finish. The text starts with `model run failed` | Read the text. The same tensor fails again when the runtime rejected it |
-| 503 | The model is `LOADING` (`model is loading`), or the queue is full (`request queue for this model is full`) | Yes |
+| 503 | The model is `LOADING` (`model is loading`), the queue is full (`request queue for this model is full`), or all callers together hold too many bytes (`server is busy with other requests`) | Yes |
 | 504 | The queue timeout elapsed (`request timeout elapsed while waiting in the queue`), or the call deadline elapsed | Yes, or send a larger `timeout` |
 
 gRPC reports the same outcomes with status codes. The map is in [Call infer on gRPC](infer-grpc.md). NATS reports them in the `Inference-Status` header.

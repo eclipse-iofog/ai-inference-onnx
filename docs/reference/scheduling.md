@@ -16,6 +16,7 @@ Each selected model version has one queue and one execution slot. The slot runs 
 | `QUEUE_CAPACITY` | `8` | Waiting requests per version. The next request is 503, `request queue for this model is full` |
 | `INTRA_OP_THREADS` | `1` | Threads inside one operator, passed to every session |
 | `INTER_OP_THREADS` | `1` | Threads across operators in one run. This does not add a second slot |
+| `MAX_INFLIGHT_BYTES` | 128 MiB | Request bytes of all callers together. The next request is 503, `server is busy with other requests`. See [Request limits](configuration.md#request-limits) |
 | `MAX_PAYLOAD_BYTES` | 32 MiB | Largest infer body. A larger body is 400, `request body is larger than the payload limit`, and is not queued |
 | Request `timeout` | `0` | Microseconds to wait in the queue. `0` does not expire the request. Elapsed is 504, `request timeout elapsed while waiting in the queue` |
 

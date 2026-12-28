@@ -317,6 +317,15 @@ func listen(t *testing.T, cfg ListenerConfig) (*Listener, *syncBuffer) {
 	return l, logs
 }
 
+// waitSubscribed returns once the server has the subscriptions of a connected listener.
+// The first connection is up before the listener subscribes, so a request sent at once can find no responder.
+func waitSubscribed(t *testing.T, l *Listener) {
+	t.Helper()
+	if err := l.conn.FlushTimeout(replyWait); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func credsPath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "user.creds")

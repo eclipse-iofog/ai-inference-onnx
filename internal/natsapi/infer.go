@@ -62,7 +62,9 @@ func (h *Handler) inline(conn publisher, msg *nats.Msg, sub Subject, started tim
 		h.refuseInfer(conn, msg, sub, started, err)
 		return
 	}
-	encoded, id, err := h.inlineBody(dir, chosen, msg)
+	hold := h.cfg.Budget.Hold()
+	defer hold.Release()
+	encoded, id, err := h.inlineBody(dir, chosen, msg, hold)
 	h.logInfer(sub.Model, chosen.Version, id, started, err)
 	if err != nil {
 		h.writeError(conn, msg, err)
@@ -71,24 +73,28 @@ func (h *Handler) inline(conn publisher, msg *nats.Msg, sub Subject, started tim
 	h.writeInfer(conn, msg, encoded)
 }
 
-func (h *Handler) inlineBody(dir batch.Directory, chosen batch.ModelVersion, msg *nats.Msg) (batch.Encoded, string, error) {
+func (h *Handler) inlineBody(dir batch.Directory, chosen batch.ModelVersion, msg *nats.Msg, hold *batch.Hold) (batch.Encoded, string, error) {
 	if len(msg.Data) > max(h.cfg.MaxPayloadBytes, 0) {
 		err := &batch.InvalidError{Reason: payloadTooLarge}
 		batch.NoteFailure(h.cfg.Runner, dir.Name, chosen.Version, err)
 		return batch.Encoded{}, "", err
 	}
 	headerLength, err := inferenceHeaderLength(msg.Header)
+	if err == nil {
+		err = hold.Grow(int64(len(msg.Data)))
+	}
 	if err != nil {
 		batch.NoteFailure(h.cfg.Runner, dir.Name, chosen.Version, err)
 		return batch.Encoded{}, "", err
 	}
-	return h.execute(dir, chosen, msg.Data, headerLength)
+	return h.execute(dir, chosen, msg.Data, headerLength, hold)
 }
 
 // execute decodes one HTTP infer body, queues it on the chosen version, and encodes the HTTP response body.
 // headerLength is batch.NoHeaderLength when the request did not set Inference-Header-Content-Length.
-func (h *Handler) execute(dir batch.Directory, chosen batch.ModelVersion, body []byte, headerLength int64) (batch.Encoded, string, error) {
-	req, err := batch.DecodeHTTP(chosen.Signature, body, headerLength)
+// hold covers body. The caller releases it once the reply is written.
+func (h *Handler) execute(dir batch.Directory, chosen batch.ModelVersion, body []byte, headerLength int64, hold *batch.Hold) (batch.Encoded, string, error) {
+	req, err := batch.DecodeHeld(chosen.Signature, body, headerLength, hold)
 	if err != nil {
 		batch.NoteFailure(h.cfg.Runner, dir.Name, chosen.Version, err)
 		return batch.Encoded{}, "", err

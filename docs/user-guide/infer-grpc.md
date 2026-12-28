@@ -66,7 +66,7 @@ The HTTP column is the status [Call infer on REST](infer-rest.md) returns for th
 | `NOT_FOUND` | 404 | The model or the version is unknown |
 | `CANCELED` | 400 | The caller canceled |
 | `DEADLINE_EXCEEDED` | 504 | The queue timeout elapsed, or the call deadline elapsed |
-| `UNAVAILABLE` | 503 | The model is `LOADING`, or the queue is full |
+| `UNAVAILABLE` | 503 | The model is `LOADING`, the queue is full, or all callers together hold too many bytes |
 | `UNIMPLEMENTED` | 501 | Load and unload |
 | `INTERNAL` | 500 | The run did not finish |
 

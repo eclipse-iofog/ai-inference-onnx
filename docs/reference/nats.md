@@ -72,7 +72,7 @@ nats req inference.v2.models.add.infer \
 
 A suffix length of `0` is not an upload. The header message is handled as inline JSON, and the reply has no `Inference-Accept`.
 
-The ceiling is 32 MiB unless `maxPayloadBytes` sets another limit. A declared length over that ceiling, or a header whose own length plus the suffix would pass it, is 400 and nothing is allocated.
+The ceiling is 32 MiB unless `maxPayloadBytes` sets another limit. A declared length over that ceiling, or a header whose own length plus the suffix would pass it, is 400 and nothing is allocated. An upload that does not fit in `maxInflightBytes` is 503, also before anything is allocated. An upload that takes longer than 10 seconds plus 1 second for each 64 KiB is abandoned. The limits are in [Configuration](configuration.md#request-limits).
 
 ### Suffix
 

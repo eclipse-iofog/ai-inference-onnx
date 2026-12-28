@@ -207,7 +207,7 @@ func failureReason(err error, duringRun bool) (metrics.Reason, bool) {
 		switch classified.Kind {
 		case KindNotFound:
 			return "", false
-		case KindQueueFull, KindQueueTimeout:
+		case KindQueueFull, KindQueueTimeout, KindBusy, KindSlowBody:
 			return metrics.ReasonRejected, true
 		case KindRuntime:
 			return metrics.ReasonBackend, true

@@ -68,7 +68,7 @@ On a signal the log says `stopping`, then `stopped` when shutdown finishes. The 
 |---|---|---|
 | Replace a model | The ONNX file or its `.onnx.data` sibling | No. [Read a reload](reload.md). Callers retry 503 |
 | Hold a model for an artifact | The `knowledge` file and the named directory | No |
-| Raise the queue, the threads, the payload, or the batch delay | `QUEUE_CAPACITY`, `INTRA_OP_THREADS`, `INTER_OP_THREADS`, `MAX_PAYLOAD_BYTES`, `BATCH_DELAY_US` | Yes |
+| Raise the queue, the threads, the payload, or the batch delay | `QUEUE_CAPACITY`, `INTRA_OP_THREADS`, `INTER_OP_THREADS`, `MAX_PAYLOAD_BYTES`, `MAX_INFLIGHT_BYTES`, `BATCH_DELAY_US` | Yes |
 | Turn TLS or `static` on, or change the static token | `TLS_*`, `AUTH_MODE`, `AUTH_STATIC_TOKEN` | Yes |
 | Swap the Edgelet public key | The `edgelet.jwk` file | No. The process loads the new key |
 | Keep a TensorRT engine across restart | The volume at `/var/cache/inference` | The volume has to be read-write and writable by uid `10001` |

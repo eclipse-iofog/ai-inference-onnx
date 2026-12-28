@@ -33,6 +33,9 @@ type InferConfig struct {
 	// The gRPC receive and send limits use the same value.
 	// Call RegisterInfer before Serve so those limits are in place.
 	MaxPayloadBytes int
+	// Budget counts the bytes of every request that is being served. A call that does not fit is UNAVAILABLE.
+	// Nil has no limit.
+	Budget *batch.Budget
 	// Logger records infer outcomes. A nil logger records nothing.
 	// Success is debug. A rejected caller is warn. A run that did not finish is error.
 	// The line names the transport, model, version, request id, status, gRPC code, and duration.
@@ -51,6 +54,7 @@ func (s *Server) RegisterInfer(cfg InferConfig) {
 	}
 	s.runner = cfg.Runner
 	s.payload = cfg.MaxPayloadBytes
+	s.budget = cfg.Budget
 	s.logger = cfg.Logger
 }
 
