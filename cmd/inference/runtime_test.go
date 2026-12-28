@@ -281,6 +281,106 @@ func TestRuntimeServesWhileLoading(t *testing.T) {
 	})
 }
 
+func TestRuntimeReplacesUnderLoad(t *testing.T) {
+	t.Parallel()
+	requireRuntime(t)
+
+	ports := pickPorts(t)
+	models := filepath.Join(t.TempDir(), "models")
+	copyAddModel(t, models)
+	file := filepath.Join(models, "add", "model.onnx")
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := startCgoProcess(t, runtimeEnv(t, ports, map[string]string{
+		"AUTH_MODE":   "disabled",
+		"MODELS_PATH": models,
+	}))
+	t.Cleanup(proc.kill)
+	waitStatus(t, ports.http, "/v2/health/ready", http.StatusOK, 20*time.Second)
+
+	client := &http.Client{Transport: &http.Transport{}}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				resp, err := client.Post("http://"+hostPort(ports.http)+"/v2/models/add/infer", "application/json", strings.NewReader(addJSON("x")))
+				if err != nil {
+					t.Errorf("call during a replacement: %v", err)
+					return
+				}
+				body, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Errorf("call during a replacement: %d %s", resp.StatusCode, body)
+					return
+				}
+			}
+		}()
+	}
+	index := func() string {
+		t.Helper()
+		resp, err := client.Post("http://"+hostPort(ports.http)+"/v2/repository/index", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	replace := func(content []byte, want string) {
+		t.Helper()
+		next := filepath.Join(models, "next")
+		if err := os.WriteFile(next, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, file); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for !strings.Contains(index(), want) {
+			if time.Now().After(deadline) {
+				t.Fatalf("index %s, want %s", index(), want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	// The old model serves with the reason for the broken file. A good file clears it.
+	for range 5 {
+		replace([]byte("not an onnx model"), `"state":"READY","reason":"create session`)
+		replace(good, `"state":"READY","reason":""`)
+	}
+	close(stop)
+	wg.Wait()
+
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		status, scrape := get(t, ports.metrics, "/metrics")
+		if status == http.StatusOK && strings.Contains(string(scrape), `inference_model_reload_failure{model="add"} 5`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("metrics %d\n%s", status, scrape)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// An unused connection of the client would hold up the stop.
+	client.CloseIdleConnections()
+	stopProcess(t, proc)
+}
+
 func TestRuntimeMissingLibraryStaysUp(t *testing.T) {
 	t.Parallel()
 	requireRuntime(t)

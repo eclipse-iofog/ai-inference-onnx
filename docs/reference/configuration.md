@@ -35,6 +35,7 @@ Listeners bind all interfaces. REST listens on 8000, gRPC on 8001, and metrics o
 | `maxPayloadBytes` | `MAX_PAYLOAD_BYTES` | 32 MiB |
 | `maxInflightBytes` | `MAX_INFLIGHT_BYTES` | 4 × `maxPayloadBytes`, 128 MiB |
 | `queueCapacity` | `QUEUE_CAPACITY` | `8` |
+| `modelReload` | `MODEL_RELOAD` | `load-first`. `close-first` keeps only one copy of a model in memory. See [Read a reload](../user-guide/reload.md) |
 | `batchDelayMicroseconds` | `BATCH_DELAY_US` | `0` |
 | `metricsInterval` | `METRICS_INTERVAL` | `10s` |
 | `serverId` | `ENGINE_SERVER_ID` | see below |
@@ -93,11 +94,11 @@ The message is the event name. The detail is in attributes. A failure is an `err
 | Level | What it records |
 |---|---|
 | `info` | `start` with the safe settings. `listener` for HTTP, gRPC, and metrics. `runtime` with the ONNX Runtime version and the execution providers. `model` when a model is `READY` or a load starts. NATS connected, disconnected, or closed. `stopping` on a signal, and `stopped` when shutdown finishes. |
-| `warn` | A NATS retry. `model` when a model is `UNAVAILABLE`, including the load `reason`. `auth` for each denied REST or gRPC call. `infer` when a caller is rejected. `cache` when the user cache directory cannot be read. `metrics` when a snapshot cannot be published. |
+| `warn` | A NATS retry. `model` when a model is `UNAVAILABLE`, including the load `reason`, or when new files could not load and the old model still serves. `auth` for each denied REST or gRPC call. `infer` when a caller is rejected. `cache` when the user cache directory cannot be read. `metrics` when a snapshot cannot be published. |
 | `error` | A step the process attempted and could not finish. The message is `configuration`, `authentication`, `listen`, `runtime`, `models`, `watch`, `serve`, `stop`, `nats`, or `infer` when a run did not finish. |
 | `debug` | `infer` for a call that finished, and `batch` for a run. Timing is `duration_us` on infer, and `queue_wait_us` and `run_us` on a batch. |
 
-`start` records the engine version, the auth mode, the API group, the three ports, and whether TLS is on. It also records the model and knowledge paths, the queue capacity, the payload limit, the limit on all request bytes, the thread counts, the batch delay, the metrics interval, and whether NATS is enabled. It does not record the static token, a NATS URL, a credentials path, or a certificate path. NATS stays off when that field is false, and the process does not dial.
+`start` records the engine version, the auth mode, the API group, the three ports, and whether TLS is on. It also records the model and knowledge paths, the reload order, the queue capacity, the payload limit, the limit on all request bytes, the thread counts, the batch delay, the metrics interval, and whether NATS is enabled. It does not record the static token, a NATS URL, a credentials path, or a certificate path. NATS stays off when that field is false, and the process does not dial.
 
 `infer` is one record for HTTP, gRPC, and NATS. It names `transport`, the model, the version, the caller request id, the HTTP status, and `duration_us`. gRPC also names `grpc_code`. A failure adds `error` and `error_kind`. An id longer than 256 bytes is cut. Success stays at debug.
 

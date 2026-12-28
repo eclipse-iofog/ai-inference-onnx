@@ -10,7 +10,7 @@ audience: operator
 
 The published prefix is `inference_`. It is not `nv_inference_`.
 
-Prometheus labels are `model`, `version`, and `reason`. `reason` is only on `inference_request_failure`. The server id is not a label. A scrape distinguishes targets with `instance`.
+Prometheus labels are `model`, `version`, and `reason`. `reason` is only on `inference_request_failure`. `inference_model_reload_failure` has only `model`. The server id is not a label. A scrape distinguishes targets with `instance`.
 
 ## Names
 
@@ -27,6 +27,7 @@ One success is one request that returned a result. A batch counts as one request
 | `inference_queue_duration_us` | counter | Cumulative time waiting to run, in microseconds |
 | `inference_compute_infer_duration_us` | counter | Cumulative ONNX Runtime run time, in microseconds |
 | `inference_model_ready` | gauge | `1` when that version is `READY`, otherwise `0` |
+| `inference_model_reload_failure` | counter | New model files that could not load while the old model kept serving. It is not in the snapshot |
 
 The three duration series are counters of microseconds. They are not histograms and not summaries.
 

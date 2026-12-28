@@ -23,7 +23,7 @@ type Directory struct {
 	Name string
 	// State is ready, loading, or unavailable.
 	State string
-	// Reason is empty when State is ready.
+	// Reason is empty when State is ready, unless new files could not be loaded and the old model still serves.
 	Reason string
 	// Versions are the selected versions. The first is the one served when a caller omits the version.
 	// An empty list means the directory has no selected version.
@@ -46,7 +46,7 @@ type IndexEntry struct {
 	Version string `json:"version,omitempty"`
 	// State is ready, loading, or unavailable.
 	State string `json:"state"`
-	// Reason is empty when State is ready.
+	// Reason is empty when State is ready, unless new files could not be loaded and the old model still serves.
 	Reason string `json:"reason"`
 }
 
@@ -86,7 +86,8 @@ func VersionNames(versions []ModelVersion) []string {
 // Index lists every directory. readyOnly keeps rows that can serve.
 // A directory with no selected version is one row and omits the version.
 // One selected version is one row. Rows are ordered by name, then by version number.
-// Reason is empty when the state is ready. The result is never nil.
+// A row that is ready has a reason only when new files could not be loaded and the old model still serves.
+// The result is never nil.
 func Index(directories []Directory, readyOnly bool) []IndexEntry {
 	rows := make([]IndexEntry, 0)
 	for _, dir := range directories {
@@ -94,9 +95,6 @@ func Index(directories []Directory, readyOnly bool) []IndexEntry {
 			continue
 		}
 		reason := dir.Reason
-		if dir.State == StateReady {
-			reason = ""
-		}
 		if len(dir.Versions) == 0 {
 			rows = append(rows, IndexEntry{Name: dir.Name, State: dir.State, Reason: reason})
 			continue

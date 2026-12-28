@@ -55,6 +55,8 @@ type Repository struct {
 	models  map[string]*loadedModel
 	order   []string
 	onState StateFunc
+	// revisions is the last signature revision that was given out.
+	revisions uint64
 }
 
 type loadedModel struct {
@@ -64,7 +66,9 @@ type loadedModel struct {
 	detail        string
 	queueDelay    uint64
 	queueDelaySet bool
-	versions      []*versionSession
+	// reloadFailures counts failed replacements while the old sessions kept serving.
+	reloadFailures uint64
+	versions       []*versionSession
 	// selected is the version names this directory resolved to.
 	// It stays set while a session is opening and after a load fails.
 	selected []string
@@ -72,8 +76,10 @@ type loadedModel struct {
 	opens    uint64
 	id       modelID
 	haveID   bool
-	live     map[string]int
-	high     map[string]int
+	// openID is the identity of the files the open sessions were loaded from.
+	openID modelID
+	live   map[string]int
+	high   map[string]int
 }
 
 type versionSession struct {
@@ -84,7 +90,11 @@ type versionSession struct {
 	batchable bool
 	maxBatch  int
 	warmed    bool
-	slot      sync.Mutex
+	revision  uint64
+	// dataPath and data are the external data file this session was opened with.
+	dataPath string
+	data     fileID
+	slot     sync.Mutex
 }
 
 // Load resolves every model directory and opens one session per selected version.
@@ -270,6 +280,12 @@ func (r *Repository) retire(item *loadedModel, versions []*versionSession) {
 // Loading returns status 503. An unknown name, or a version that was not selected, returns status 404.
 // An unavailable model keeps its reason and uses neither of those statuses.
 func (r *Repository) Admit(name, version string) Admission {
+	return r.AdmitRevision(name, version, 0)
+}
+
+// AdmitRevision is Admit for a request that was decoded against one signature revision. Zero matches every revision.
+// When the model was replaced since then by one with other inputs or outputs, or by another version, the status is 503.
+func (r *Repository) AdmitRevision(name, version string, revision uint64) Admission {
 	if r == nil {
 		return Admission{Status: StatusMissing, Reason: "model was not found"}
 	}
@@ -284,6 +300,9 @@ func (r *Repository) Admit(name, version string) Admission {
 		return Admission{Status: StatusLoading, Reason: item.reason}
 	case Ready:
 		chosen, ok := item.lookup(version)
+		if revision != 0 && (!ok || chosen.revision != revision) {
+			return Admission{Status: StatusLoading, Reason: reasonReplaced}
+		}
 		if !ok {
 			return Admission{Status: StatusMissing, Reason: fmt.Sprintf("version %q was not found", version)}
 		}

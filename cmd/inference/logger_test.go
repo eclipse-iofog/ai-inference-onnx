@@ -30,10 +30,14 @@ func TestModelStateLines(t *testing.T) {
 		Reason: "model file is missing",
 		Detail: "open /models/broken/model.onnx: model file is missing",
 	}})
+	logModelState(logger, "kept", session.Ready, []session.CatalogModel{{
+		Name:   "kept",
+		Reason: "new file could not be loaded",
+	}})
 	logger.Debug("request timing")
 
 	lines := decodeLog(t, buf.String())
-	if len(lines) != 3 {
+	if len(lines) != 4 {
 		t.Fatalf("lines %d: %s", len(lines), buf.String())
 	}
 	if !strings.EqualFold(lines[0].Level, "info") || lines[0].Msg != "model" || lines[0].State != string(session.Ready) {
@@ -44,6 +48,9 @@ func TestModelStateLines(t *testing.T) {
 	}
 	if !strings.EqualFold(lines[2].Level, "warn") || lines[2].Msg != "model" || lines[2].State != string(session.Unavailable) || lines[2].Reason != "open /models/broken/model.onnx: model file is missing" {
 		t.Fatalf("unavailable line %+v", lines[2])
+	}
+	if !strings.EqualFold(lines[3].Level, "warn") || lines[3].State != string(session.Ready) || lines[3].Reason != "new file could not be loaded" {
+		t.Fatalf("kept line %+v", lines[3])
 	}
 	if strings.Contains(strings.ToLower(buf.String()), "debug") || strings.Contains(buf.String(), "request timing") {
 		t.Fatalf("debug line present: %s", buf.String())

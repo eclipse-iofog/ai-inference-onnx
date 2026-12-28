@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Model replacement:** A changed model is loaded while the old one serves, and the engine then switches. Before, calls were refused with 503 during every replacement. When the new files cannot load, the old model keeps serving, the index shows `READY` with the `reason`, and `inference_model_reload_failure` counts it. Both models are in memory until the switch. `MODEL_RELOAD=close-first` (`modelReload`) keeps the old order for small devices.
 - **Unavailable models:** A call to a model that is `UNAVAILABLE` is now 503 on REST and NATS and `UNAVAILABLE` on gRPC. It was 400 and `FAILED_PRECONDITION`. A client that told the two states apart by the status must read the error text: `model is loading`, or the load reason. The reason that callers see names a file without its directory. The log has the full path.
 - **Start:** The ports open before the models load. Live answers at once, ready is 200 when the first model can serve, and a call to a model that is still loading is 503. Files that change during that load are picked up right after it. A stop signal ends the process within seconds, also while a model is loading or reloading.
 - **gRPC:** A call without a valid credential is refused when its headers arrive, so the `auth` log line of that call no longer names the model. One connection may have 100 calls open. A message whose decoded size is more than twice `MAX_PAYLOAD_BYTES` is `INVALID_ARGUMENT`.
@@ -23,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **config.pbtxt:** A change to only `max_batch_size` or `max_queue_delay_microseconds` was ignored until the model file changed. It now applies without a load.
+- **Reload:** A call that waited for the execution slot while its model was replaced could fail with 500.
+- **Memory:** The memory of a replaced or removed model goes back to the system. Before, the process kept much of it and grew with each replacement.
 - **Tests:** Two NATS listener tests sent a request before the listener had subscribed and could fail on a slow machine.
 - **Tests:** Two tests that start the engine at the same time could pick the same port.
 - `make vulncheck` and `make security-code` now install the pinned govulncheck (v1.11.0) and gosec (v2.30.0) on every run, so both are always built with the Go in use. A copy left over from an older Go could not load Go 1.27 packages. `make lint` reinstalls golangci-lint when the binary is not v2.16.0.

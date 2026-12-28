@@ -211,10 +211,11 @@ func modelStatesFrom(models []session.CatalogModel) []metrics.ModelState {
 	for _, model := range models {
 		for _, version := range model.Versions {
 			out = append(out, metrics.ModelState{
-				Model:   model.Name,
-				Version: version.Version,
-				State:   metrics.State(model.State),
-				Reason:  model.Reason,
+				Model:          model.Name,
+				Version:        version.Version,
+				State:          metrics.State(model.State),
+				Reason:         model.Reason,
+				ReloadFailures: model.ReloadFailures,
 			})
 		}
 	}
@@ -238,6 +239,7 @@ func sessionConfig(cfg config.Config, providers []ort.Provider) session.Config {
 		IntraOp:       cfg.IntraOpThreads,
 		InterOp:       cfg.InterOpThreads,
 		Providers:     providers,
+		CloseFirst:    cfg.ModelReload == config.ReloadCloseFirst,
 	}
 }
 
@@ -305,6 +307,7 @@ func directoriesFrom(models []session.CatalogModel) []batch.Directory {
 					Inputs:       tensorSpecs(version.Inputs),
 					Outputs:      tensorSpecs(version.Outputs),
 					MaxBatchSize: version.MaxBatchSize,
+					Revision:     version.Revision,
 				},
 			}
 		}
@@ -361,11 +364,11 @@ func (m *modelRuntime) Run(ctx context.Context, name, version string, req *batch
 	return m.queues.submit(ctx, name, version, req)
 }
 
-func (m *modelRuntime) admit(name, version string) error {
+func (m *modelRuntime) admit(name, version string, revision uint64) error {
 	if m == nil || m.repo == nil {
 		return batch.NotFound(fmt.Sprintf("model %q was not found", name))
 	}
-	admission := m.repo.Admit(name, version)
+	admission := m.repo.AdmitRevision(name, version, revision)
 	if admission.Proceed() {
 		return nil
 	}
@@ -397,7 +400,7 @@ func (m *modelRuntime) batchSettings(name, version string) (int, time.Duration, 
 	return 0, 0, false
 }
 
-func (m *modelRuntime) slot(name, version string) batch.Slot {
+func (m *modelRuntime) slot(name, version string, revision uint64) batch.Slot {
 	return func(ctx context.Context, inputs []batch.Tensor) ([]batch.Tensor, func(), error) {
 		if m == nil || m.repo == nil {
 			return nil, nil, batch.NotFound(fmt.Sprintf("model %q was not found", name))
@@ -406,7 +409,7 @@ func (m *modelRuntime) slot(name, version string) batch.Slot {
 		for i, in := range inputs {
 			converted[i] = session.Input{Name: in.Name, Shape: in.Shape, Data: in.Data}
 		}
-		outputs, err := m.repo.Run(ctx, name, version, converted)
+		outputs, err := m.repo.RunRevision(ctx, name, version, revision, converted)
 		if err != nil {
 			return nil, nil, runError(err)
 		}

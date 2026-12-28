@@ -23,8 +23,10 @@ type ModelState struct {
 	Version string
 	// State is ready, loading, or unavailable.
 	State State
-	// Reason is empty when State is ready.
+	// Reason is empty when State is ready, unless new files could not be loaded and the old model still serves.
 	Reason string
+	// ReloadFailures counts the changes of the model that could not be loaded while the old model kept serving.
+	ReloadFailures uint64
 }
 
 // SnapshotMeta is the process identity and the answers copied into one snapshot.
@@ -66,11 +68,24 @@ func (r *Registry) Observe(models []ModelState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	next := make(map[versionKey]ModelState, len(models))
+	reloads := make(map[string]uint64)
 	for _, item := range models {
 		key := versionKey{model: item.Model, version: item.Version}
 		next[key] = item
 		r.SetState(item.Model, item.Version, item.State)
+		// Older lists may arrive late, so a lower total changes nothing.
+		total := max(reloads[item.Model], r.reloads[item.Model], item.ReloadFailures)
+		reloads[item.Model] = total
 	}
+	for model, total := range reloads {
+		r.reloadFailure.WithLabelValues(model).Add(float64(total - r.reloads[model]))
+	}
+	for model := range r.reloads {
+		if _, ok := reloads[model]; !ok {
+			r.reloadFailure.DeleteLabelValues(model)
+		}
+	}
+	r.reloads = reloads
 	for key := range r.known {
 		if _, ok := next[key]; ok {
 			continue

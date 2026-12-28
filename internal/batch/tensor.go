@@ -40,6 +40,8 @@ type Signature struct {
 	Outputs []TensorSpec
 	// MaxBatchSize is the recorded batch cap. When it is above zero, dimension 0 of every tensor is the batch.
 	MaxBatchSize int
+	// Revision changes when a replaced model has other inputs or outputs.
+	Revision uint64
 }
 
 // ElementCount returns the product of shape. A negative dimension or an overflow is an error.

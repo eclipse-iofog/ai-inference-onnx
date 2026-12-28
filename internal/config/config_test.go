@@ -69,6 +69,29 @@ func TestLoadMissingModelDirectory(t *testing.T) {
 	}
 }
 
+func TestModelReload(t *testing.T) {
+	for _, tc := range []struct{ file, env, want string }{
+		{"", "", ReloadLoadFirst},
+		{"modelReload: close-first\n", "", ReloadCloseFirst},
+		{"modelReload: close-first\n", "Load-First", ReloadLoadFirst},
+		{"", "keep", ""},
+	} {
+		t.Run(tc.file+tc.env, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", AuthDisabled)
+			t.Setenv("CONFIG_PATH", writeConfig(t, tc.file))
+			t.Setenv("MODEL_RELOAD", tc.env)
+			if tc.want == "" {
+				mustFail(t)
+				return
+			}
+			if cfg := mustLoad(t); cfg.ModelReload != tc.want {
+				t.Fatalf("model reload %q", cfg.ModelReload)
+			}
+		})
+	}
+}
+
 // TestLoadPrecedence checks that the file overrides defaults and the environment overrides the file.
 func TestLoadPrecedence(t *testing.T) {
 	t.Run("file overrides default and env overrides file", func(t *testing.T) {
@@ -1113,6 +1136,7 @@ func isolateEnv(t *testing.T) {
 		"TLS_KEY",
 		"TLS_CA",
 		"LOG_LEVEL",
+		"MODEL_RELOAD",
 		"INTRA_OP_THREADS",
 		"INTER_OP_THREADS",
 		"MAX_PAYLOAD_BYTES",

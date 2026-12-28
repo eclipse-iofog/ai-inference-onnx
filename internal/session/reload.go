@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/discover"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
 )
 
 // allModels schedules one pass over every model directory.
@@ -48,11 +49,48 @@ type modelID struct {
 	versions []versionID
 	names    []string
 	present  []bool
+	settings settings
 	loadable bool
-	reason   string
+	// missing is set when a named knowledge directory is not there.
+	missing bool
+	reason  string
 }
 
 func (a modelID) same(b modelID) bool {
+	return a.settings.same(b.settings) && a.sameFiles(b)
+}
+
+// settings are the values of config.pbtxt that apply without opening a session.
+// The others choose the files, which versions records.
+type settings struct {
+	maxBatch *int
+	delay    *uint64
+}
+
+func (a settings) same(b settings) bool {
+	return equal(a.maxBatch, b.maxBatch) && equal(a.delay, b.delay)
+}
+
+func equal[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// overwritten reports whether the external data file of an open session changed in place.
+// The runtime may still read tensors from that file, so the session can no longer be trusted.
+func (m *loadedModel) overwritten() bool {
+	for _, version := range m.versions {
+		now := statFile(version.dataPath)
+		if version.data.present && now.present && now.inode == version.data.inode && !now.same(version.data) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a modelID) sameFiles(b modelID) bool {
 	if a.loadable != b.loadable {
 		return false
 	}
@@ -88,6 +126,11 @@ func identify(cfg Config, model discover.Model) modelID {
 	id := modelID{
 		names:   slices.Clone(knowledge.Names),
 		present: slices.Clone(knowledge.Fingerprint.Exists),
+		missing: len(knowledge.Missing) > 0,
+		settings: settings{
+			maxBatch: model.MaxBatchSize,
+			delay:    model.MaxQueueDelayMicroseconds,
+		},
 	}
 	for _, version := range model.Versions {
 		id.versions = append(id.versions, versionID{
@@ -132,12 +175,110 @@ func (r *Repository) apply(cfg Config, discovered discover.Model) {
 		r.mu.Lock()
 		item = r.models[discovered.Name]
 	}
-	if item.haveID && item.id.same(id) {
+	damaged := item.overwritten()
+	if !damaged && item.haveID && item.id.same(id) {
 		r.mu.Unlock()
 		return
 	}
+	serving := !damaged && item.state == Ready && len(item.versions) > 0
+	// The open sessions may already have these files, after a change that could not be loaded was taken back.
+	restored := serving && item.openID.sameFiles(id)
+	if restored {
+		item.reason = ""
+		item.detail = ""
+	}
+	if restored || (!damaged && item.haveID && item.id.sameFiles(id)) {
+		item.configure(discovered, id)
+		state := item.state
+		r.mu.Unlock()
+		r.note(discovered.Name, state)
+		return
+	}
+	loadFirst := !cfg.CloseFirst && serving && !id.missing && !discovered.Withdrawn
 	r.mu.Unlock()
+	if loadFirst {
+		r.replace(cfg, item, discovered, id)
+		return
+	}
 	r.reload(cfg, item, discovered, id)
+}
+
+// configure applies new settings to the open sessions. The caller holds the repository lock.
+func (m *loadedModel) configure(discovered discover.Model, id modelID) {
+	m.id = id
+	m.queueDelay = queueDelayOf(discovered.MaxQueueDelayMicroseconds)
+	m.queueDelaySet = discovered.MaxQueueDelayMicroseconds != nil
+	for _, version := range m.versions {
+		version.maxBatch = effectiveMaxBatch(version.batchable, discovered.MaxBatchSize)
+	}
+}
+
+// replace opens the new files while the old sessions serve, and then switches.
+// When the new files cannot be loaded, the old sessions stay and the reason is stored.
+// They are tried again when the files change.
+func (r *Repository) replace(cfg Config, item *loadedModel, discovered discover.Model, id modelID) {
+	callWhileLoading(r)
+	var opened []*versionSession
+	reason, detail := id.reason, ""
+	if id.loadable {
+		var err error
+		opened, err = r.openVersions(cfg, item, discovered)
+		if err != nil {
+			reason, detail = callerReason(cfg, err), err.Error()
+		}
+	}
+	r.mu.Lock()
+	item.id = id
+	if len(opened) == 0 {
+		item.reason = reason
+		item.detail = detail
+		item.reloadFailures++
+		r.mu.Unlock()
+		trimHeap()
+		r.note(item.name, Ready)
+		return
+	}
+	old := item.versions
+	r.publish(item, opened, discovered)
+	r.mu.Unlock()
+	r.note(item.name, Ready)
+	for _, version := range old {
+		version.slot.Lock()
+		r.retire(item, []*versionSession{version})
+		version.slot.Unlock()
+	}
+	trimHeap()
+}
+
+// publish makes opened the sessions of item. The caller holds the repository lock.
+func (r *Repository) publish(item *loadedModel, opened []*versionSession, discovered discover.Model) {
+	for i, version := range opened {
+		version.dataPath = discovered.Versions[i].DataPath
+		version.data = item.id.versions[i].data
+		if old, ok := item.lookup(version.version); ok && sameSignature(old, version) {
+			version.revision = old.revision
+			continue
+		}
+		r.revisions++
+		version.revision = r.revisions
+	}
+	item.versions = opened
+	item.openID = item.id
+	item.selected = selectedNames(discovered)
+	item.state = Ready
+	item.reason = ""
+	item.detail = ""
+	item.queueDelay = queueDelayOf(discovered.MaxQueueDelayMicroseconds)
+	item.queueDelaySet = discovered.MaxQueueDelayMicroseconds != nil
+	item.epoch++
+	item.opens += uint64(len(opened))
+}
+
+func sameSignature(a, b *versionSession) bool {
+	same := func(x, y ort.TensorInfo) bool {
+		return x.Name == y.Name && x.ElementType == y.ElementType && slices.Equal(x.Shape, y.Shape)
+	}
+	return slices.EqualFunc(a.inputs, b.inputs, same) && slices.EqualFunc(a.outputs, b.outputs, same)
 }
 
 // reload lets the in-flight run finish, closes that session, and only then loads the new file.
@@ -179,6 +320,7 @@ func (r *Repository) reload(cfg Config, item *loadedModel, discovered discover.M
 	}
 	item.versions = nil
 	r.mu.Unlock()
+	trimHeap()
 
 	if !id.loadable {
 		r.mu.Lock()
@@ -205,13 +347,7 @@ func (r *Repository) reload(cfg Config, item *loadedModel, discovered discover.M
 		r.note(item.name, Unavailable)
 		return
 	}
-	item.versions = opened
-	item.state = Ready
-	item.reason = ""
-	item.queueDelay = queueDelayOf(discovered.MaxQueueDelayMicroseconds)
-	item.queueDelaySet = discovered.MaxQueueDelayMicroseconds != nil
-	item.epoch++
-	item.opens += uint64(len(opened))
+	r.publish(item, opened, discovered)
 	r.mu.Unlock()
 	r.note(item.name, Ready)
 }
@@ -248,6 +384,7 @@ func (r *Repository) remove(name string) {
 			old[i].slot.Unlock()
 		}
 	}
+	trimHeap()
 }
 
 // track records how many sessions of one version are open.

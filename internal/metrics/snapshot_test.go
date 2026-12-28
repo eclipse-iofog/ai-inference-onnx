@@ -169,6 +169,9 @@ func TestSnapshotKeepsCountersAcrossLoading(t *testing.T) {
 	reg.Record(ran("add", "1", Request{Success: true, BatchSize: 1}))
 	reg.Observe([]ModelState{{Model: "add", Version: "1", State: StateReady}})
 	reg.Observe([]ModelState{{Model: "add", Version: "1", State: StateLoading, Reason: "model is loading"}})
+	if text := scrape(t, reg); !strings.Contains(text, `inference_model_reload_failure{model="add"} 0`) {
+		t.Fatalf("no reload series before the first failure:\n%s", text)
+	}
 	loading := mustModel(t, reg, "add", "1")
 	if loading.Success != 1 || loading.Ready != 0 || loading.State != string(StateLoading) {
 		t.Fatalf("loading %+v", loading)
@@ -177,6 +180,12 @@ func TestSnapshotKeepsCountersAcrossLoading(t *testing.T) {
 	ready := mustModel(t, reg, "add", "1")
 	if ready.Success != 1 || ready.Ready != 1 {
 		t.Fatalf("ready again %+v", ready)
+	}
+	for _, total := range []uint64{1, 2, 1, 3} {
+		reg.Observe([]ModelState{{Model: "add", Version: "1", State: StateReady, Reason: "broken file", ReloadFailures: total}})
+	}
+	if body, err := reg.expose(); err != nil || !strings.Contains(string(body), `inference_model_reload_failure{model="add"} 3`) {
+		t.Fatalf("reload failures: %v\n%s", err, body)
 	}
 	reg.Observe(nil)
 	body := mustSnapshot(t, reg, SnapshotMeta{ServerID: "engine-1", Live: true})

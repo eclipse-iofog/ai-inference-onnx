@@ -21,7 +21,10 @@ const (
 	StatusMissing = 404
 )
 
-const reasonLoading = "model is loading"
+const (
+	reasonLoading  = "model is loading"
+	reasonReplaced = "model was replaced, send the request again"
+)
 
 // StateFunc is called after a model state is stored.
 // name is the model directory. state is the stored state.
@@ -42,6 +45,9 @@ type Config struct {
 	// Providers is the execution provider chain for this load.
 	// The loader passes it through unchanged.
 	Providers []ort.Provider
+	// CloseFirst closes the old sessions of a changed model before the new ones are opened.
+	// Otherwise the old ones serve until the new ones are open, and stay when the new files cannot be loaded.
+	CloseFirst bool
 	// OnState is called after a model state is stored.
 	// A nil function does nothing.
 	OnState StateFunc
@@ -104,8 +110,10 @@ type CatalogModel struct {
 	Name string
 	// State is ready, loading, or unavailable.
 	State State
-	// Reason is empty when State is ready.
+	// Reason is empty when State is ready, unless new files could not be loaded and the old model still serves.
 	Reason string
+	// ReloadFailures counts the changes of this model that could not be loaded while the old model kept serving.
+	ReloadFailures uint64
 	// Detail is the full load error when Reason leaves file paths out. It is for the log and not for callers.
 	Detail string
 	// QueueDelayMicroseconds is the queue delay from the model file when the file sets one.
@@ -128,6 +136,8 @@ type CatalogVersion struct {
 	Outputs []CatalogTensor
 	// MaxBatchSize is the recorded batch cap. Zero means requests are not stacked.
 	MaxBatchSize int
+	// Revision changes when the inputs or outputs change. Zero means no session is open.
+	Revision uint64
 }
 
 // CatalogTensor is one input or output in a model signature.

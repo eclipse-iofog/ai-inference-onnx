@@ -42,7 +42,7 @@ A provider that started and then rejected a node may still run that node on CPU.
 | `info` | `listener` | HTTP, gRPC, and metrics are bound |
 | `info` | `runtime` | The ONNX Runtime version and the execution providers, in selection order |
 | `info` | `model` | A model is `READY`, or a load started |
-| `warn` | `model` | A model is `UNAVAILABLE`, with `reason` |
+| `warn` | `model` | A model is `UNAVAILABLE`, with `reason`. With `READY`, the new files could not load and the old model still serves |
 | `warn` | `auth` | One denied REST or gRPC call. `decision` is `unauthenticated` or `forbidden` |
 | `warn` | `infer` | A caller was rejected. Attributes include `transport`, the model, the version, the request id, the HTTP status, and `error_kind` |
 | `warn` | `cache` | The user cache directory could not be read. TensorRT cache options stay off |
@@ -66,7 +66,7 @@ On a signal the log says `stopping`, then `stopped` when shutdown finishes. The 
 
 | Goal | What you change | Restart |
 |---|---|---|
-| Replace a model | The ONNX file or its `.onnx.data` sibling | No. [Read a reload](reload.md). Callers retry 503 |
+| Replace a model | The ONNX file or its `.onnx.data` sibling | No. [Read a reload](reload.md). The old model serves until the new one is loaded |
 | Hold a model for an artifact | The `knowledge` file and the named directory | No |
 | Raise the queue, the threads, the payload, or the batch delay | `QUEUE_CAPACITY`, `INTRA_OP_THREADS`, `INTER_OP_THREADS`, `MAX_PAYLOAD_BYTES`, `MAX_INFLIGHT_BYTES`, `BATCH_DELAY_US` | Yes |
 | Turn TLS or `static` on, or change the static token | `TLS_*`, `AUTH_MODE`, `AUTH_STATIC_TOKEN` | Yes |

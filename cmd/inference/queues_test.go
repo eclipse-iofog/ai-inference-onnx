@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/metrics"
 )
 
 func TestOneQueuePerVersion(t *testing.T) {
@@ -16,7 +17,7 @@ func TestOneQueuePerVersion(t *testing.T) {
 	queues := &inferQueues{
 		capacity: 4,
 		pool:     memPool{},
-		slot: func(_, version string) batch.Slot {
+		slot: func(_, version string, _ uint64) batch.Slot {
 			return func(context.Context, []batch.Tensor) ([]batch.Tensor, func(), error) {
 				started <- version
 				if version == "1" {
@@ -77,6 +78,29 @@ func TestOneQueuePerVersion(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("version 1 did not finish")
+	}
+}
+
+type pendingLog struct{ last uint64 }
+
+func (*pendingLog) Record(metrics.Execution) {}
+
+func (p *pendingLog) SetPending(_, _ string, waiting uint64) { p.last = waiting }
+
+func TestWaitingCountsEveryQueue(t *testing.T) {
+	t.Parallel()
+	log := &pendingLog{}
+	waiting := &waitingTotal{}
+	old := &queueRecorder{Recorder: log, waiting: waiting}
+	current := &queueRecorder{Recorder: log, waiting: waiting}
+	old.SetPending("add", "1", 2)
+	current.SetPending("add", "1", 4)
+	if log.last != 6 {
+		t.Fatalf("waiting %d", log.last)
+	}
+	old.SetPending("add", "1", 0)
+	if log.last != 4 {
+		t.Fatalf("waiting %d", log.last)
 	}
 }
 
