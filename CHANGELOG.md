@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **gRPC replies:** A reply larger than `MAX_PAYLOAD_BYTES` is now sent. Before, the call failed with `RESOURCE_EXHAUSTED` after the model had run.
+- **NaN and infinity:** A JSON reply for an output that has a NaN or an infinity is now 400 on REST and NATS, and the text says to ask for binary output. It was 500 with an internal error text.
 - **FP16, BF16 and text:** Models with these inputs or outputs now work on REST, gRPC and NATS, as the docs say. Before, such a model was `UNAVAILABLE`, or it was `READY` and every call was 500. The text inputs of one request may have at most 1,048,576 elements together, and an element with a zero byte is 400.
 - **Other types:** A model with an input or output that no request can carry, such as a sequence or a map, is `UNAVAILABLE` with a reason that names it. Before, it could be `READY` and every call was 500.
 - **Batches:** One request that the model rejects no longer fails the other requests in its batch. When a batch fails, each of its requests runs alone, and only the bad one gets the error. A model whose outputs cannot be split by request now answers too, without the speed of batches.

@@ -45,7 +45,7 @@ NATS stays off unless both `natsServerUrl` and `natsCredsPath` are set. When a m
 
 ## Request limits
 
-`maxPayloadBytes` limits one request. `maxInflightBytes` limits the request bytes that all callers hold together on REST, gRPC, and NATS. A value below 1 exits the process. A request that does not fit is refused with 503 on REST and NATS and `UNAVAILABLE` on gRPC, `server is busy with other requests`. REST adds `Retry-After: 1`. A single request that is larger than `maxInflightBytes` runs when no other request holds bytes.
+`maxPayloadBytes` limits one request: the tensors, the names, and the JSON header or the gRPC message around them. It does not limit replies. `maxInflightBytes` limits the request bytes that all callers hold together on REST, gRPC, and NATS. A value below 1 exits the process. A request that does not fit is refused with 503 on REST and NATS and `UNAVAILABLE` on gRPC, `server is busy with other requests`. REST adds `Retry-After: 1`. A single request that is larger than `maxInflightBytes` runs when no other request holds bytes.
 
 | Request | What counts |
 |---|---|

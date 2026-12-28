@@ -193,6 +193,18 @@ func TestStaticModeDoesNotApplyToNATS(t *testing.T) {
 	}
 }
 
+func TestInfinityOutputAsJSON(t *testing.T) {
+	url := startServer(t, 0)
+	serve(t, url, Config{Catalog: readyAdd(), Runner: &fakeRunner{}, MaxPayloadBytes: 1 << 20})
+	// The sum of these values is larger than an FP32 can hold.
+	body := []byte(`{"inputs":[{"name":"A","shape":[2,3],"datatype":"FP32","data":[3e38,1,1,1,1,1]},{"name":"B","shape":[2,3],"datatype":"FP32","data":[3e38,2,2,2,2,2]}]}`)
+	got := request(t, connect(t, url), "inference.v2.models.add.infer", nil, body)
+	wantStatus(t, got, 400)
+	if !strings.Contains(string(got.body), "ask for binary output") {
+		t.Fatalf("body %q", got.body)
+	}
+}
+
 func TestRejectedInferIsLoggedAtWarn(t *testing.T) {
 	logs := &syncBuffer{}
 	url := startServer(t, 0)

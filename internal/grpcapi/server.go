@@ -143,7 +143,8 @@ func (s *Server) Stop() {
 }
 
 // server builds the gRPC server on the first call.
-// RegisterInfer must run before this so the receive and send limits match the payload ceiling.
+// RegisterInfer must run before this so the receive limit matches the payload ceiling.
+// A reply has no limit, the same as on REST and NATS.
 func (s *Server) server() *grpc.Server {
 	s.once.Do(func() {
 		opts := []grpc.ServerOption{
@@ -159,7 +160,7 @@ func (s *Server) server() *grpc.Server {
 		}
 		opts = append(opts, grpc.Creds(trackedCredentials{creds}), grpc.ForceServerCodecV2(newCodec()))
 		if s.payload > 0 {
-			opts = append(opts, grpc.MaxRecvMsgSize(s.payload), grpc.MaxSendMsgSize(s.payload))
+			opts = append(opts, grpc.MaxRecvMsgSize(s.payload))
 		}
 		s.rpc = grpc.NewServer(opts...)
 		s.rpc.RegisterService(serviceDesc(), s)

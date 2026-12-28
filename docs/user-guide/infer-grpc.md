@@ -59,7 +59,8 @@ The HTTP column is the status [Call infer on REST](infer-rest.md) returns for th
 | gRPC | HTTP | When |
 |---|---|---|
 | `OK` | 200 | The outputs are the result |
-| `INVALID_ARGUMENT` | 400 | The tensor or the parameter cannot run, including a body over the payload limit |
+| `INVALID_ARGUMENT` | 400 | The tensor or the parameter cannot run, including tensors over the payload limit once they are decoded |
+| `RESOURCE_EXHAUSTED` | 400 | The message is larger than `MAX_PAYLOAD_BYTES`. It is refused before it is read |
 | `UNAUTHENTICATED` | 401 | The token is missing or invalid |
 | `PERMISSION_DENIED` | 403 | The token's rule does not allow the call |
 | `NOT_FOUND` | 404 | The model or the version is unknown |
@@ -68,6 +69,8 @@ The HTTP column is the status [Call infer on REST](infer-rest.md) returns for th
 | `UNAVAILABLE` | 503 | The model is `LOADING` or `UNAVAILABLE`, the queue is full, all callers together hold too many bytes, or the model was replaced by a different one while the call waited |
 | `UNIMPLEMENTED` | 501 | Load and unload |
 | `INTERNAL` | 500 | The run did not finish |
+
+`MAX_PAYLOAD_BYTES` does not limit a reply. Most gRPC clients refuse a reply over 4 MiB with `RESOURCE_EXHAUSTED`, so raise the client's receive limit for a model with large outputs.
 
 `RepositoryModelLoad` and `RepositoryModelUnload` return `UNIMPLEMENTED` with the text `loading and unloading models is not supported`. The engine does not look the model name up.
 
