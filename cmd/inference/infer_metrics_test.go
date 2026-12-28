@@ -84,6 +84,12 @@ func TestInferMovesSharedCounters(t *testing.T) {
 	requireCounter(t, text, "inference_request_success", addVersion, 3)
 	requireCounter(t, text, "inference_count", addVersion, 3)
 	requireCounter(t, text, "inference_exec_count", addVersion, 3)
+	for _, name := range []string{"inference_request_seconds", "inference_queue_seconds", "inference_run_seconds", "inference_batch_size"} {
+		requireCounter(t, text, name+"_count", addVersion, 3)
+	}
+	requireCounter(t, text, "inference_queue_capacity", nil, 8)
+	requireCounter(t, text, "inference_inflight_bytes_limit", nil, 128<<20)
+	requireLoadTime(t, ports.metrics)
 
 	status, _, body = postInfer(t, ports.http, "/v2/models/add/infer", []byte(`{"inputs":[{"name":"A","datatype":"INT32","shape":[2,3],"data":[1,1,1,1,1,1]},{"name":"B","datatype":"FP32","shape":[2,3],"data":[1,1,1,1,1,1]}]}`), nil)
 	assertInferStatus(t, status, body, http.StatusBadRequest)
@@ -110,6 +116,26 @@ var (
 	addVersion = map[string]string{"model": "add", "version": "1"}
 	addOther   = map[string]string{"model": "add", "version": "1", "reason": "OTHER"}
 )
+
+// requireLoadTime waits for the load time of the model, which arrives with the model list.
+func requireLoadTime(t *testing.T, port int) {
+	t.Helper()
+	const sample = `inference_model_load_seconds{model="add",version="1"} `
+	var text string
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		text = metricsBody(t, port)
+		_, rest, ok := strings.Cut(text, "\n"+sample)
+		if !ok {
+			continue
+		}
+		value, _, _ := strings.Cut(rest, "\n")
+		if got, err := strconv.ParseFloat(value, 64); err != nil || got <= 0 {
+			t.Fatalf("load time %q: %v", value, err)
+		}
+		return
+	}
+	t.Fatalf("load time is missing\n%s", text)
+}
 
 func metricsBody(t *testing.T, port int) string {
 	t.Helper()

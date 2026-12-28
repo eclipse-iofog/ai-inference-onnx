@@ -113,6 +113,8 @@ func run() int {
 	// The metrics listener and the snapshot read it.
 	registry := metrics.New()
 	models.useRegistry(registry)
+	registry.SetQueueCapacity(cfg.QueueCapacity)
+	registry.WatchBytes(budget.Used, cfg.MaxInflightBytes)
 	metricsServer := &http.Server{
 		Handler:           newMetricsHandler(registry),
 		ReadHeaderTimeout: headerTimeout,

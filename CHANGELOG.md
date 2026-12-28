@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings per model:** `config.pbtxt` sets the parallel runs with `instance_group.count` and the threads with the parameter `intra_op_thread_count`. The engine ignored both before, so check them in files that come from another server.
 - **Time limits:** A request body must arrive within 10 seconds plus 1 second for each 64 KiB, and a REST body may not pause for longer than 10 seconds. A slow REST body is 408. A gRPC caller has 40 seconds plus 1 second for each 64 KiB to read a reply, and then loses its connection. An idle REST or gRPC connection closes after 120 seconds. After a stop signal, open gRPC calls have 5 seconds to finish.
 - **Dashboard:** A new Overview page lists the engines and models that need attention, with the reason, and shows the request rate, the failures, and the time per request of all engines together. The lists of engines and models have a search and a filter.
+- **Metrics:** Histograms show how the request time, the queue time, the run time, and the batch size are spread, per model version. New gauges are the load time of each model version, the queue capacity, and the reserved request bytes with their limit. The existing series do not change.
 
 ### Changed
 
@@ -38,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **config.pbtxt:** A change to only `max_batch_size` or `max_queue_delay_microseconds` was ignored until the model file changed. It now applies without a load.
 - **Reload:** A call that waited for the execution slot while its model was replaced could fail with 500.
 - **Memory:** The memory of a replaced or removed model goes back to the system. Before, the process kept much of it and grew with each replacement.
+- **Metrics:** The series of a removed model came back when its last run ended after the removal, and stayed until a restart.
 - **Tests:** Two NATS listener tests sent a request before the listener had subscribed and could fail on a slow machine.
 - **Tests:** Two tests that start the engine at the same time could pick the same port.
 - `make vulncheck` and `make security-code` now install the pinned govulncheck (v1.11.0) and gosec (v2.30.0) on every run, so both are always built with the Go in use. A copy left over from an older Go could not load Go 1.27 packages. `make lint` reinstalls golangci-lint when the binary is not v2.16.0.

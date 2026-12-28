@@ -1,6 +1,10 @@
 package session
 
-import "github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
+import (
+	"time"
+
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
+)
 
 // State is the load state of one model directory.
 type State string
@@ -145,6 +149,8 @@ type CatalogVersion struct {
 	ParallelRuns int
 	// Threads is the intra-op thread count of the open session. Zero is the runtime default.
 	Threads int
+	// LoadTime is how long the open session took to load and warm up. Zero means no session is open.
+	LoadTime time.Duration
 	// Revision changes when the inputs or outputs change. Zero means no session is open.
 	Revision uint64
 }

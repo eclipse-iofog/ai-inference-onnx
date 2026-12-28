@@ -66,6 +66,7 @@ func (m *loadedModel) catalog() CatalogModel {
 			version.MaxBatchSize = running.maxBatch
 			version.ParallelRuns = running.runs
 			version.Threads = running.threads
+			version.LoadTime = running.loadTime
 			version.Revision = running.revision
 		}
 		view.Versions = append(view.Versions, version)

@@ -183,7 +183,6 @@ func assertNoForbiddenNames(t *testing.T, body string) {
 		"nv_cache",
 		"nv_pinned_memory",
 		"quantile",
-		"_bucket",
 		"request_preprocess_seconds",
 		"request_predict_seconds",
 		"request_postprocess_seconds",

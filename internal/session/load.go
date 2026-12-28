@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/discover"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
@@ -93,6 +94,8 @@ type versionSession struct {
 	revision  uint64
 	threads   int
 	runs      int
+	// loadTime is how long opening and warming up this session took.
+	loadTime time.Duration
 	// dataPath and data are the external data file this session was opened with.
 	dataPath string
 	data     fileID
@@ -248,6 +251,7 @@ func (r *Repository) openVersions(cfg Config, item *loadedModel, discovered disc
 	opened := make([]*versionSession, 0, len(discovered.Versions))
 	for _, version := range discovered.Versions {
 		threads := cfg.threads(discovered.IntraOpThreads)
+		started := time.Now()
 		sess, err := ort.Open(version.Path, threads, cfg.InterOp, cfg.Providers)
 		if err != nil {
 			r.retire(item, opened)
@@ -268,6 +272,7 @@ func (r *Repository) openVersions(cfg Config, item *loadedModel, discovered disc
 			r.retire(item, opened)
 			return nil, fmt.Errorf("warm up model: %w", err)
 		}
+		running.loadTime = time.Since(started)
 	}
 	return opened, nil
 }

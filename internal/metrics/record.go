@@ -67,12 +67,17 @@ type Request struct {
 // Each finished request adds its own end-to-end time and queue time.
 // Each request that ran adds the run duration once. A request that did not run adds no compute time.
 // An execution without requests answered nobody. It adds one execution and its run duration once.
+// The histograms of request and queue time take only successful requests, because a refusal ends at once and would hide slow ones.
 func (r *Registry) Record(ex Execution) {
 	if len(ex.Requests) == 0 && !ex.Ran {
 		return
 	}
+	var rows uint64
 	for _, req := range ex.Requests {
 		if req.Success {
+			rows += req.BatchSize
+			r.requestTime.WithLabelValues(ex.Model, ex.Version).Observe(seconds(req.Elapsed))
+			r.queueTime.WithLabelValues(ex.Model, ex.Version).Observe(seconds(req.Queued))
 			r.success.WithLabelValues(ex.Model, ex.Version).Add(1)
 			if req.BatchSize > 0 {
 				r.count.WithLabelValues(ex.Model, ex.Version).Add(float64(req.BatchSize))
@@ -94,6 +99,10 @@ func (r *Registry) Record(ex Execution) {
 	}
 	if ex.Ran {
 		r.executed.WithLabelValues(ex.Model, ex.Version).Add(1)
+		r.runTime.WithLabelValues(ex.Model, ex.Version).Observe(seconds(ex.Compute))
+		if rows > 0 {
+			r.batchSize.WithLabelValues(ex.Model, ex.Version).Observe(float64(rows))
+		}
 	}
 }
 
@@ -104,6 +113,10 @@ func knownReason(reason Reason) Reason {
 	default:
 		return ReasonOther
 	}
+}
+
+func seconds(d time.Duration) float64 {
+	return max(d, 0).Seconds()
 }
 
 func micros(d time.Duration) float64 {
