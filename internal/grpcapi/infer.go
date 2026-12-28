@@ -30,8 +30,7 @@ type InferConfig struct {
 	Runner Runner
 	// MaxPayloadBytes is the largest tensor this server accepts.
 	// A larger tensor is rejected and is not queued.
-	// The gRPC receive and send limits use the same value.
-	// Call RegisterInfer before Serve so those limits are in place.
+	// The gRPC receive limit uses the same value. Call RegisterInfer before Serve so that it is in place.
 	MaxPayloadBytes int
 	// Budget counts the bytes of every request that is being served. A call that does not fit is UNAVAILABLE.
 	// Nil has no limit.

@@ -105,6 +105,31 @@ func TestInferGivesBytesBack(t *testing.T) {
 	}
 }
 
+func TestMessageLimitIsForRequestsOnly(t *testing.T) {
+	t.Parallel()
+	runner := &spyRunner{reply: &batch.Reply{Outputs: []batch.Tensor{{Name: "y", Shape: []int64{64}, Data: make([]byte, 256)}}}}
+	client := startInfer(t, []batch.Directory{wideDirectory()}, runner, 128, nil)
+	call := func(bytes int) (*openinference.ModelInferResponse, error) {
+		return client.ModelInfer(callCtx(t), &openinference.ModelInferRequest{
+			ModelName:        "wide",
+			Inputs:           []*openinference.ModelInferRequest_InferInputTensor{{Name: "x", Datatype: "FP32", Shape: []int64{int64(bytes / 4)}}},
+			RawInputContents: [][]byte{make([]byte, bytes)},
+		})
+	}
+	resp, err := call(16)
+	if err != nil {
+		t.Fatalf("reply over the request limit: %v", err)
+	}
+	if got := len(resp.GetOutputs()[0].GetContents().GetFp32Contents()); got != 64 {
+		t.Fatalf("%d values, want 64", got)
+	}
+	_, err = call(128)
+	assertStatus(t, err, codes.ResourceExhausted, "")
+	if runner.calls.Load() != 1 {
+		t.Fatal("a message over the limit was run")
+	}
+}
+
 func TestCallerWithoutTokenHoldsNothing(t *testing.T) {
 	t.Parallel()
 	checker := mustChecker(t, config.Config{AuthMode: config.AuthStatic, AuthStaticToken: "0123456789abcdef0123456789abcdef"}, "")

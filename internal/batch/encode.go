@@ -81,6 +81,9 @@ func EncodeHTTP(r Response) (Encoded, error) {
 			if o.Datatype.BinaryOutputOnly() {
 				return Encoded{}, invalidf("%s output %q is returned only as binary data", o.Datatype, o.Name)
 			}
+			if !finite(o.Datatype, o.Data) {
+				return Encoded{}, invalidf("output %q has a NaN or an infinity, which JSON cannot carry; ask for binary output", o.Name)
+			}
 			oj.Data = jsonValues(o.Datatype, o.Data)
 		}
 		doc.Outputs[i] = oj
@@ -111,6 +114,30 @@ func hasBinary(outputs []ResponseOutput) bool {
 		}
 	}
 	return false
+}
+
+// finite reports whether every value of data is a number that JSON can carry. A NaN or an infinity has all exponent bits set.
+func finite(d Datatype, data []byte) bool {
+	const (
+		exponent32 = 0x7f800000
+		exponent64 = 0x7ff0000000000000
+	)
+	switch d {
+	case TypeFP32:
+		for ; len(data) >= 4; data = data[4:] {
+			if binary.LittleEndian.Uint32(data)&exponent32 == exponent32 {
+				return false
+			}
+		}
+	case TypeFP64:
+		for ; len(data) >= 8; data = data[8:] {
+			if binary.LittleEndian.Uint64(data)&exponent64 == exponent64 {
+				return false
+			}
+		}
+	default:
+	}
+	return true
 }
 
 // jsonValues returns the flat row-major JSON values of data, which CheckData already accepted.

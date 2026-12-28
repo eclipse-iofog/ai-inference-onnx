@@ -52,6 +52,7 @@ The error body is `{"error":"..."}`. It does not echo token claims.
 |---|---|---|
 | 200 | The outputs are the result | The call finished |
 | 400 | The tensor, the parameter, the payload, or a canceled call | No, until the body changes. A payload larger than `MAX_PAYLOAD_BYTES` says `request body is larger than the payload limit` |
+| 400 | The model returned a NaN or an infinity, and JSON cannot carry it. The text says `ask for binary output` | Set `binary_data_output`. The input may be wrong, for example not scaled as the model expects |
 | 401 | The token is missing or invalid | No, until the credential is fixed |
 | 403 | The token is valid and its rule does not allow this call | No, until the rule allows `models/<name>/infer` |
 | 404 | The model or the version is unknown | No |
