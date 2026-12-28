@@ -26,6 +26,10 @@ spec:
         value: http://inference.engine:8000
       - key: INFERENCE_GRPC_TARGET
         value: inference.engine:8001
+      # The CA of the NATS server, for nodes where the server requires TLS. The Python client reads it.
+      # Without this file, the setting has no effect.
+      - key: SSL_CERT_FILE
+        value: /etc/nats/ca/ca.crt
       - key: SERVICEACCOUNT_PATH
         value: /var/run/secrets/edgelet.iofog.org/serviceaccount
       - key: MODEL_NAME

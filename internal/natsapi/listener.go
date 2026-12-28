@@ -20,13 +20,14 @@ const clientName = "inference"
 
 // ListenerConfig is how the listener reaches the NATS server.
 type ListenerConfig struct {
-	// URL is the server. nats:// is plaintext and tls:// is TLS. A comma separates more than one server.
+	// URL is the server. tls:// accepts only TLS. nats:// uses TLS when the server requires it. A comma separates more than one server.
+	// One tls:// URL makes all of them require TLS.
 	URL string
 	// CredsPath is the user credentials file. It is read again on every connection attempt,
 	// so a file that is missing or replaced is picked up without a restart.
 	CredsPath string
-	// CAFile is the authority trusted for a tls:// server. It is read again on every TLS attempt.
-	// Empty uses the system trust store. A nats:// URL never reads it.
+	// CAFile is the authority trusted for a server that uses TLS. It is read again on every TLS attempt.
+	// Empty uses the system trust store. It does not make a nats:// URL insist on TLS.
 	CAFile string
 	// Handler answers the requests.
 	Handler *Handler
@@ -95,8 +96,8 @@ func Dial(cfg ListenerConfig) (*Listener, error) {
 			logger.Info("nats connection closed")
 		}),
 	}
-	if secureURL(cfg.URL) && cfg.CAFile != "" {
-		opts = append(opts, trustedCA(cfg.CAFile, logger))
+	if cfg.CAFile != "" {
+		opts = append(opts, trustedCA(cfg.CAFile, secureURL(cfg.URL), logger))
 	}
 	if cfg.reconnectWait > 0 {
 		opts = append(opts, nats.ReconnectWait(cfg.reconnectWait))
@@ -183,12 +184,13 @@ func wipe(b []byte) {
 
 // trustedCA trusts the certificates in path for a TLS server. The file is read on every TLS attempt,
 // so a CA file that is missing at startup is picked up once it appears.
-func trustedCA(path string, logger *slog.Logger) nats.Option {
+// Without only, the client uses TLS when the server requires it, and does not read the file otherwise.
+func trustedCA(path string, only bool, logger *slog.Logger) nats.Option {
 	return func(o *nats.Options) error {
 		if o.TLSConfig == nil {
 			o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 		}
-		o.Secure = true
+		o.Secure = o.Secure || only
 		o.RootCAsCB = func() (*x509.CertPool, error) {
 			pemBytes, err := os.ReadFile(path) // #nosec G304 -- paths are configured, not taken from a request
 			if err == nil {

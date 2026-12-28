@@ -109,6 +109,18 @@ func TestSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("the platform's CA is used without another one", func(t *testing.T) {
+		t.Parallel()
+		values := map[string]string{"NATS_CA_PATH": "/platform", "NATS_CA_FILE": " "}
+		for _, want := range []string{"/platform", "/own"} {
+			cfg, err := loadSettings(lookup(values))
+			if err != nil || cfg.NATSCAFile != want {
+				t.Fatalf("ca %q, want %q: %v", cfg.NATSCAFile, want, err)
+			}
+			values["NATS_CA_FILE"] = "/own"
+		}
+	})
+
 	t.Run("port bounds", func(t *testing.T) {
 		t.Parallel()
 		for _, port := range []int{1, 8080, 65535} {

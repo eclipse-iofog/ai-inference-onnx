@@ -74,6 +74,10 @@ func loadSettings(lookup envLookup) (config, error) {
 	cfg.NATSServerURL = nonEmpty(lookup, "NATS_SERVER_URL")
 	cfg.NATSCredsPath = nonEmpty(lookup, "NATS_CREDS_PATH")
 	cfg.NATSCAFile = nonEmpty(lookup, "NATS_CA_FILE")
+	if cfg.NATSCAFile == "" {
+		// The platform sets this variable. A setting of the operator comes first.
+		cfg.NATSCAFile = nonEmpty(lookup, "NATS_CA_PATH")
+	}
 	return cfg, nil
 }
 

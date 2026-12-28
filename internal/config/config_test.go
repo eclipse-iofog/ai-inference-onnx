@@ -967,6 +967,27 @@ func TestLoadNATSCAFile(t *testing.T) {
 	})
 }
 
+// TestLoadNATSCAPath checks that the variable of the platform is used only when the operator set no CA.
+func TestLoadNATSCAPath(t *testing.T) {
+	for name, tc := range map[string]struct{ file, env, platform, want string }{
+		"platform only":     {platform: " /platform ", want: "/platform"},
+		"file comes first":  {file: "/from-file", platform: "/platform", want: "/from-file"},
+		"env comes first":   {file: "/from-file", env: "/from-env", platform: "/platform", want: "/from-env"},
+		"blank is no value": {platform: "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", AuthDisabled)
+			t.Setenv("CONFIG_PATH", writeConfig(t, fmt.Sprintf("natsCAFile: %q\n", tc.file)))
+			t.Setenv("NATS_CA_FILE", tc.env)
+			t.Setenv("NATS_CA_PATH", tc.platform)
+			if cfg := mustLoad(t); cfg.NATSCAFile != tc.want {
+				t.Fatalf("ca %q, want %q", cfg.NATSCAFile, tc.want)
+			}
+		})
+	}
+}
+
 // TestLoadIgnoresFlags checks that process arguments are not a settings source.
 func TestLoadIgnoresFlags(t *testing.T) {
 	isolateEnv(t)
@@ -1160,6 +1181,7 @@ func isolateEnv(t *testing.T) {
 		"NATS_SERVER_URL",
 		"NATS_CREDS_PATH",
 		"NATS_CA_FILE",
+		"NATS_CA_PATH",
 		"TLS_ENABLED",
 		"TLS_CERT",
 		"TLS_KEY",
