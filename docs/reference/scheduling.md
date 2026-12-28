@@ -38,11 +38,13 @@ A batch is formed when a slot is free. While every slot is taken, requests wait 
 
 A delay of 0 runs the formed batch immediately. A full batch runs immediately. A batch that cannot grow, because the next request does not fit, runs immediately. A delay above 0 waits from the oldest request in the batch until the batch is full or the delay elapses.
 
+When the runtime fails a batch, or its outputs cannot be split by request, each request runs alone, one after another in the same slot. Only a request that fails alone gets the error.
+
 `priority` is accepted and does not change the order. Preferred batch sizes, priority levels, and preserve-ordering in `dynamic_batching` are unused.
 
 A request inside a slot runs to completion. The timeout applies to the wait. When the model is replaced, a waiting request runs on the new one if its inputs and outputs are the same. Otherwise, and with `modelReload: close-first`, the caller receives 503.
 
-`inference_count` adds the batch size. `inference_exec_count` adds one per batch that ran. `inference_pending_request_count` is the number of requests waiting for a slot. The names are in [Metrics](metrics.md).
+`inference_count` adds the batch size. `inference_exec_count` adds one per batch that ran, also for a batch that failed and for each request that then ran alone. `inference_pending_request_count` is the number of requests waiting for a slot. The names are in [Metrics](metrics.md).
 
 ## Parallel runs
 

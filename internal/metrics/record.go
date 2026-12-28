@@ -39,7 +39,7 @@ type Execution struct {
 	Ran bool
 	// Compute is the run duration. Each request in an executed batch adds it once.
 	Compute time.Duration
-	// Requests are the finished requests.
+	// Requests are the finished requests. It is empty when the run failed and its requests run again.
 	Requests []Request
 }
 
@@ -66,8 +66,9 @@ type Request struct {
 // A request that never ran adds one failure and does not add an execution or a batch size.
 // Each finished request adds its own end-to-end time and queue time.
 // Each request that ran adds the run duration once. A request that did not run adds no compute time.
+// An execution without requests answered nobody. It adds one execution and its run duration once.
 func (r *Registry) Record(ex Execution) {
-	if len(ex.Requests) == 0 {
+	if len(ex.Requests) == 0 && !ex.Ran {
 		return
 	}
 	for _, req := range ex.Requests {
@@ -86,6 +87,10 @@ func (r *Registry) Record(ex Execution) {
 			compute = micros(ex.Compute)
 		}
 		r.compute.WithLabelValues(ex.Model, ex.Version).Add(compute)
+	}
+	if len(ex.Requests) == 0 {
+		// The run answered nobody, but it took this time.
+		r.compute.WithLabelValues(ex.Model, ex.Version).Add(micros(ex.Compute))
 	}
 	if ex.Ran {
 		r.executed.WithLabelValues(ex.Model, ex.Version).Add(1)

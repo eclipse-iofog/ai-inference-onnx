@@ -14,7 +14,7 @@ Prometheus labels are `model`, `version`, and `reason`. `reason` is only on `inf
 
 ## Names
 
-One success is one request that returned a result. A batch counts as one request. `inference_count` adds the batch size. `inference_exec_count` adds one for each batch that actually ran. Average batch size is `inference_count` divided by `inference_exec_count`.
+One success is one request that returned a result. A batch counts as one request. `inference_count` adds the batch size. `inference_exec_count` adds one for each batch that actually ran. Average batch size is `inference_count` divided by `inference_exec_count`. A batch that fails is one execution, and each of its requests that then runs alone is one more, so failing batches lower the average. The queue time of those requests includes the failed batch.
 
 | Name | Type | Meaning |
 |---|---|---|

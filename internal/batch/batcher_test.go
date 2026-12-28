@@ -8,10 +8,13 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc/codes"
+
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/metrics"
 )
 
 const loadingReason = "model is loading"
@@ -491,6 +494,132 @@ func TestRuntimeErrorReachesEveryStackedCaller(t *testing.T) {
 			t.Fatalf("got %v, %+v", err, res)
 		}
 	}
+}
+
+func TestBadRequestFailsOnlyItsCaller(t *testing.T) {
+	recorder := &runCounter{}
+	r := newRig(t, rigOptions{maxBatch: 4, held: true, recorder: recorder})
+	r.slot.check = func(inputs []Tensor) error {
+		if bytes.Contains(inputs[0].Data, fp32Bytes(-1)) {
+			return errors.New("index is out of range")
+		}
+		return nil
+	}
+	ctx := context.Background()
+	first := r.submit(ctx, rowsRequest(1, 0, 0))
+	r.slot.waitEntered(t)
+	good := r.submitQueued(ctx, t, rowsRequest(1, 1, 2), 1)
+	bad := r.submitQueued(ctx, t, rowsRequest(1, -1, -1), 2)
+	gone, cancel := context.WithCancel(ctx)
+	left := r.submitQueued(gone, t, rowsRequest(1, 3, 4), 3)
+	last := r.submitQueued(ctx, t, rowsRequest(1, 5, 6), 4)
+	r.slot.release()
+	r.slot.waitEntered(t)
+	cancel()
+	r.slot.releaseAll()
+
+	if _, err := first.result(t); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := good.result(t)
+	if err != nil {
+		t.Fatalf("the caller before the bad one: %v", err)
+	}
+	wantOutput(t, resp, []int64{1, 2}, 1, 2)
+	if resp, err = last.result(t); err != nil {
+		t.Fatalf("the caller after the bad one: %v", err)
+	}
+	wantOutput(t, resp, []int64{1, 2}, 5, 6)
+	if _, err = bad.result(t); Status(err).HTTP != http.StatusInternalServerError {
+		t.Fatalf("bad caller: %v", err)
+	}
+	if _, err = left.result(t); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller: %v", err)
+	}
+	// The first request, the stack, and one run for each of the three callers that were left.
+	if n := r.slot.callCount(); n != 5 {
+		t.Fatalf("slot called %d times, want 5", n)
+	}
+	if ran, answered := recorder.counts(); ran != 5 || answered != 5 {
+		t.Fatalf("recorded %d runs and %d requests, want 5 and 5", ran, answered)
+	}
+}
+
+func TestOutputThatCannotBeSplitRunsAlone(t *testing.T) {
+	pool := newRecordingPool(t)
+	var calls, released int
+	var log bytes.Buffer
+	b := &Batcher{cfg: Config{Pool: pool, Logger: slog.New(slog.NewJSONHandler(&log, nil)), Clock: newFakeClock(), Slot: func(_ context.Context, inputs []Tensor) ([]Tensor, func(), error) {
+		calls++
+		// One row for the whole input, whatever its batch size.
+		return []Tensor{{Name: "y", Datatype: TypeFP32, Shape: []int64{1, 1}, Data: fp32Bytes(float32(inputs[0].Shape[0]))}}, func() { released++ }, nil
+	}}}
+	callers := make([]*waiter, 2)
+	for i := range callers {
+		callers[i] = &waiter{ctx: context.Background(), rows: 1, inputs: rowsRequest(1, 1, 2).Inputs, done: make(chan outcome, 1)}
+	}
+	callers[0].id = "caller"
+	b.run(callers)
+	for _, w := range callers {
+		got := <-w.done
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		wantOutput(t, got.resp, []int64{1, 1}, 1)
+	}
+	if calls != 3 || released != 1 {
+		t.Fatalf("slot called %d times and %d outputs released before the replies, want 3 and 1", calls, released)
+	}
+	if len(pool.gets) != len(pool.puts) {
+		t.Fatalf("%d buffers taken and %d returned", len(pool.gets), len(pool.puts))
+	}
+	if got := log.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"level":"WARN","msg":"batch"`) ||
+		!strings.Contains(got, `"id":["caller"]`) || !strings.Contains(got, `"retry":"alone"`) {
+		t.Fatalf("log %s", got)
+	}
+}
+
+func TestCallerThatLeavesDuringTheRetryDoesNotRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls int
+	b := &Batcher{cfg: Config{Pool: newRecordingPool(t), Clock: newFakeClock(), Slot: func(context.Context, []Tensor) ([]Tensor, func(), error) {
+		if calls++; calls == 2 {
+			cancel()
+		}
+		return nil, nil, errors.New("kernel failed")
+	}}}
+	stays := &waiter{ctx: context.Background(), rows: 1, inputs: rowsRequest(1, 1).Inputs, done: make(chan outcome, 1)}
+	leaves := &waiter{ctx: ctx, rows: 1, inputs: rowsRequest(1, 2).Inputs, done: make(chan outcome, 1)}
+	b.run([]*waiter{stays, leaves})
+	if got := <-stays.done; Status(got.err).HTTP != http.StatusInternalServerError {
+		t.Fatalf("first caller: %v", got.err)
+	}
+	if got := <-leaves.done; !errors.Is(got.err, context.Canceled) || calls != 2 {
+		t.Fatalf("caller that left: %v after %d calls", got.err, calls)
+	}
+}
+
+// runCounter counts the runs and the answered requests.
+type runCounter struct {
+	mu            sync.Mutex
+	ran, answered int
+}
+
+func (p *runCounter) Record(ex metrics.Execution) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ex.Ran {
+		p.ran++
+	}
+	p.answered += len(ex.Requests)
+}
+
+func (p *runCounter) SetPending(string, string, uint64) {}
+
+func (p *runCounter) counts() (ran, answered int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ran, p.answered
 }
 
 func TestStatusTable(t *testing.T) {
