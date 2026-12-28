@@ -47,7 +47,7 @@ A model may name knowledge items in a text file called `knowledge`. The model st
 
 ## What a request is
 
-An infer call names the model, and optionally the version, and sends one tensor per model input. The client sends the full shape, including the leading dimension. The server runs one batch at a time for each model version. Requests that can share a batch wait on one queue. [How a request is scheduled](schedule.md) is that queue.
+An infer call names the model, and optionally the version, and sends one tensor per model input. The client sends the full shape, including the leading dimension. The server runs several batches of a model version at the same time on the CPU, and one at a time on an accelerator. Requests that can share a batch wait on one queue. [How a request is scheduled](schedule.md) is that queue.
 
 `sequence_id`, `sequence_start`, and `sequence_end` are rejected. There is no sequence batcher. Running those requests as stateless calls would return the wrong result.
 

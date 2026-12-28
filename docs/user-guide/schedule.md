@@ -1,12 +1,12 @@
 ---
 title: How a request is scheduled
-description: How the per-model queue, the execution slot and batching decide when a request runs, and when it gets a 503 or a 504.
+description: How the per-model queue, the execution slots and batching decide when a request runs, and when it gets a 503 or a 504.
 audience: developer
 ---
 
 # How a request is scheduled
 
-Each selected model version has one queue and one execution slot. The slot runs one batch at a time. The queue holds the requests that are waiting for that slot. The batch inside the slot is not counted in the queue.
+Each selected model version has one queue and one or more execution slots. A slot runs one batch at a time. The queue holds the requests that are waiting for a slot. A batch inside a slot is not counted in the queue. On the CPU, a model has by default as many slots as the container may use cores. On an accelerator it has one.
 
 The defaults are queue capacity 8, batch delay 0, intra-op threads 1, and inter-op threads 1. The payload ceiling is 32 MiB. The keys are in [Configuration](../reference/configuration.md). The same rules as a lookup are in [Scheduling](../reference/scheduling.md).
 
@@ -27,6 +27,8 @@ The server stacks them on axis 0, in arrival order, runs the stack once, and spl
 
 ## When the batch runs
 
+A batch is formed when a slot is free. While every slot is taken, requests wait and can share the next batch.
+
 A delay of 0 runs the formed batch immediately. A full batch runs immediately. A batch that cannot grow, because the next request does not fit, runs immediately.
 
 A delay above 0 waits, measured from the oldest request in the batch, until the batch is full or the delay elapses. The server delay is `BATCH_DELAY_US`. A model file that sets `dynamic_batching.max_queue_delay_microseconds` uses that value instead.
@@ -46,18 +48,20 @@ A delay above 0 waits, measured from the oldest request in the batch, until the 
 | The tensor does not match the signature | 400 | Change the request. Retrying the same body fails again |
 | The model name or version is unknown | 404 | Fix the name or the version |
 
-`timeout` is a request parameter, an integer in microseconds. `0`, and an omitted timeout, mean the queue does not expire the request. A request that has entered the slot runs to completion. The timeout applies to the wait, not to the ONNX Runtime run.
+`timeout` is a request parameter, an integer in microseconds. `0`, and an omitted timeout, mean the queue does not expire the request. A request that has entered a slot runs to completion. The timeout applies to the wait, not to the ONNX Runtime run.
 
-When the model is replaced, a waiting request runs on the new one if its inputs and outputs are the same. Otherwise, and when `MODEL_RELOAD` is `close-first`, the caller receives 503 and retries. The batch that was already inside the slot finishes on the old session.
+When the model is replaced, a waiting request runs on the new one if its inputs and outputs are the same. Otherwise, and when `MODEL_RELOAD` is `close-first`, the caller receives 503 and retries. The batch that was already inside a slot finishes on the old session.
 
-## Threads and the payload
+## Parallel runs, threads and the payload
 
-`INTRA_OP_THREADS` is the thread count inside one operator. `INTER_OP_THREADS` is the thread count across operators in one run. Both default to 1, and both are passed to every session. Raise them when a CPU image should use more cores. They do not add a second slot. One version still runs one batch at a time.
+`MODEL_PARALLEL_RUNS` is the number of slots of each model version. `0`, the default, is automatic: on the CPU, the cores the container may use divided by the threads of one run. Set `1` to run one batch at a time. A model file can set its own number, as in [Write config.pbtxt](config-pbtxt.md#set-the-parallel-runs-and-the-threads).
+
+`INTRA_OP_THREADS` is the thread count inside one operator. `INTER_OP_THREADS` is the thread count across operators in one run. Both default to 1. They do not add a slot. Raise `INTRA_OP_THREADS` when one caller needs a faster answer. Keep 1 when several callers or several models are busy at the same time: parallel runs already use the cores.
 
 `MAX_PAYLOAD_BYTES` is the largest infer body, default 32 MiB. A larger body is 400 and is not queued. The same ceiling bounds a NATS suffix. A tensor that fits the signature and exceeds the ceiling has to shrink, or the operator raises the limit and restarts.
 
 ## What the metrics count
 
-One success is one request that returned a result. A batch counts as one execution. `inference_count` adds the batch size, which is the sum of the leading lengths. `inference_exec_count` adds one for each batch that ran. Average batch size is `inference_count` divided by `inference_exec_count`. `inference_pending_request_count` is the number of requests waiting on the slot. The names are in [Metrics](../reference/metrics.md). The graphs are in [Read the dashboard](dashboard.md).
+One success is one request that returned a result. A batch counts as one execution. `inference_count` adds the batch size, which is the sum of the leading lengths. `inference_exec_count` adds one for each batch that ran. Average batch size is `inference_count` divided by `inference_exec_count`. `inference_pending_request_count` is the number of requests waiting for a slot. The names are in [Metrics](../reference/metrics.md). The graphs are in [Read the dashboard](dashboard.md).
 
 The next page is [Call infer on REST](infer-rest.md).

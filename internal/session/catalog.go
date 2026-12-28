@@ -64,6 +64,8 @@ func (m *loadedModel) catalog() CatalogModel {
 			version.Inputs = catalogTensors(running.inputs)
 			version.Outputs = catalogTensors(running.outputs)
 			version.MaxBatchSize = running.maxBatch
+			version.ParallelRuns = running.runs
+			version.Threads = running.threads
 			version.Revision = running.revision
 		}
 		view.Versions = append(view.Versions, version)

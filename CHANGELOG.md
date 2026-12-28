@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Request limits:** `MAX_INFLIGHT_BYTES` (`maxInflightBytes`) limits the request bytes that all callers hold together on REST, gRPC and NATS. The default is four times `MAX_PAYLOAD_BYTES`, 128 MiB. A request that does not fit is 503 with `Retry-After: 1`, or `UNAVAILABLE` on gRPC. Health calls are never refused.
+- **Parallel runs:** On the CPU, a model version now runs several batches at the same time: by default the cores the container may use, divided by the threads of one run. The model is in memory once. Each active run needs its own working memory. `MODEL_PARALLEL_RUNS` (`modelParallelRuns`) sets the number, and `1` brings back one batch at a time. Accelerators keep one.
+- **Settings per model:** `config.pbtxt` sets the parallel runs with `instance_group.count` and the threads with the parameter `intra_op_thread_count`. The engine ignored both before, so check them in files that come from another server.
 - **Time limits:** A request body must arrive within 10 seconds plus 1 second for each 64 KiB, and a REST body may not pause for longer than 10 seconds. A slow REST body is 408. An idle REST or gRPC connection closes after 120 seconds. After a stop signal, open gRPC calls have 5 seconds to finish.
 
 ### Changed
@@ -21,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **JSON:** A JSON body is decoded without copying its inputs first. A `parameters` object larger than 64 KiB is 400.
 - **REST:** An infer reply has a `Content-Length`. A repository index body larger than 64 KiB is 400.
 - **CI:** The tests that load a session now run on amd64 and arm64 with the race detector, against the ONNX Runtime library from the engine image. `make test-runtime` runs them locally. `make bench` measures tensor decoding, encoding, and one session run, and CI prints the result in the job summary.
+- **Threads:** With `INTRA_OP_THREADS` above 1 or `0`, a waiting thread stays awake for 200 microseconds instead of the longer default of ONNX Runtime. It takes fewer cores from other runs.
 
 ### Fixed
 

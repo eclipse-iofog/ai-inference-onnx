@@ -118,7 +118,7 @@ dynamic_batching {
 
 func TestParseModelFileIgnoresUnusedFields(t *testing.T) {
 	got := ParseModelFile("detector", []byte(`
-# Preferred sizes, priority, and instance placement are not used.
+# Preferred sizes, priority, instance placement and other parameters are not used.
 name: "detector"
 default_model_filename: "detector.onnx"
 max_batch_size: 4
@@ -136,6 +136,7 @@ instance_group [
     kind: KIND_GPU
   }
 ]
+parameters { key: "optimization.level" value: { string_value: "2" } }
 input [
   {
     name: "input0"
@@ -159,6 +160,53 @@ output [
 		NumVersions: 2,
 	})
 	requireUint(t, got.MaxQueueDelayMicroseconds, 100)
+	requireInt(t, got.ParallelRuns, 2)
+	if got.IntraOpThreads != nil {
+		t.Fatalf("threads %d", *got.IntraOpThreads)
+	}
+}
+
+func TestParseModelFileRuns(t *testing.T) {
+	for _, tc := range []struct {
+		file          string
+		runs, threads int
+		reason        string
+	}{
+		{file: `max_batch_size: 1`, runs: -1, threads: -1},
+		{file: `instance_group { count: 3 }`, runs: 3, threads: -1},
+		{file: `instance_group [ { count: 1 kind: KIND_CPU }, { count: 2 } ]`, runs: 3, threads: -1},
+		{file: `instance_group { count: 1 } instance_group { name: "b" }`, runs: 2, threads: -1},
+		{file: `instance_group { count: 0 }`, runs: 1, threads: -1},
+		{file: `instance_group { count: -1 }`, reason: "instance_group count must be from 1 to 1024"},
+		{file: `instance_group { count: 1000 } instance_group { count: 1000 }`, reason: "instance_group count must be from 1 to 1024"},
+		{file: `instance_group: 2`, reason: "config.pbtxt could not be parsed"},
+		{file: `parameters { key: "intra_op_thread_count" value: { string_value: "2" } }`, runs: -1, threads: 2},
+		{file: `parameters: { key: "intra_op_thread_count" value: { int64_value: 0 } }`, runs: -1, threads: 0},
+		{file: `parameters [ { key: "a" value: { bool_value: true } }, { key: "intra_op_thread_count" value: { string_value: "4" } } ]`, runs: -1, threads: 4},
+		{file: `parameters { key: "intra_op_thread_count" value: { string_value: "two" } }`, reason: "intra_op_thread_count must be from 0 to 1024"},
+		{file: `parameters { key: "intra_op_thread_count" value: { string_value: "-1" } }`, reason: "intra_op_thread_count must be from 0 to 1024"},
+		{file: `parameters { key: "intra_op_thread_count" }`, reason: "intra_op_thread_count must be from 0 to 1024"},
+	} {
+		got := ParseModelFile("detector", []byte(tc.file))
+		if got.Reason != tc.reason || got.Available != (tc.reason == "") {
+			t.Errorf("%s: %+v", tc.file, got)
+			continue
+		}
+		if tc.reason != "" {
+			continue
+		}
+		if optional(got.ParallelRuns) != tc.runs || optional(got.IntraOpThreads) != tc.threads {
+			t.Errorf("%s: runs %d threads %d", tc.file, optional(got.ParallelRuns), optional(got.IntraOpThreads))
+		}
+	}
+}
+
+// optional returns -1 for a value that the file omits.
+func optional(value *int) int {
+	if value == nil {
+		return -1
+	}
+	return *value
 }
 
 func TestParseModelFileName(t *testing.T) {

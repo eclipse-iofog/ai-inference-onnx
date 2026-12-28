@@ -49,6 +49,8 @@ type modelID struct {
 	versions []versionID
 	names    []string
 	present  []bool
+	// threads is the intra-op thread count from config.pbtxt. A session keeps the count it was opened with.
+	threads  *int
 	settings settings
 	loadable bool
 	// missing is set when a named knowledge directory is not there.
@@ -61,14 +63,15 @@ func (a modelID) same(b modelID) bool {
 }
 
 // settings are the values of config.pbtxt that apply without opening a session.
-// The others choose the files, which versions records.
+// The others choose the files or need a new session.
 type settings struct {
 	maxBatch *int
 	delay    *uint64
+	runs     *int
 }
 
 func (a settings) same(b settings) bool {
-	return equal(a.maxBatch, b.maxBatch) && equal(a.delay, b.delay)
+	return equal(a.maxBatch, b.maxBatch) && equal(a.delay, b.delay) && equal(a.runs, b.runs)
 }
 
 func equal[T comparable](a, b *T) bool {
@@ -100,7 +103,7 @@ func (a modelID) sameFiles(b modelID) bool {
 	if !slices.Equal(a.names, b.names) || !slices.Equal(a.present, b.present) {
 		return false
 	}
-	if len(a.versions) != len(b.versions) {
+	if !equal(a.threads, b.threads) || len(a.versions) != len(b.versions) {
 		return false
 	}
 	for _, left := range a.versions {
@@ -127,9 +130,11 @@ func identify(cfg Config, model discover.Model) modelID {
 		names:   slices.Clone(knowledge.Names),
 		present: slices.Clone(knowledge.Fingerprint.Exists),
 		missing: len(knowledge.Missing) > 0,
+		threads: model.IntraOpThreads,
 		settings: settings{
 			maxBatch: model.MaxBatchSize,
 			delay:    model.MaxQueueDelayMicroseconds,
+			runs:     model.ParallelRuns,
 		},
 	}
 	for _, version := range model.Versions {
@@ -188,7 +193,7 @@ func (r *Repository) apply(cfg Config, discovered discover.Model) {
 		item.detail = ""
 	}
 	if restored || (!damaged && item.haveID && item.id.sameFiles(id)) {
-		item.configure(discovered, id)
+		item.configure(cfg, discovered, id)
 		state := item.state
 		r.mu.Unlock()
 		r.note(discovered.Name, state)
@@ -204,12 +209,13 @@ func (r *Repository) apply(cfg Config, discovered discover.Model) {
 }
 
 // configure applies new settings to the open sessions. The caller holds the repository lock.
-func (m *loadedModel) configure(discovered discover.Model, id modelID) {
+func (m *loadedModel) configure(cfg Config, discovered discover.Model, id modelID) {
 	m.id = id
 	m.queueDelay = queueDelayOf(discovered.MaxQueueDelayMicroseconds)
 	m.queueDelaySet = discovered.MaxQueueDelayMicroseconds != nil
 	for _, version := range m.versions {
 		version.maxBatch = effectiveMaxBatch(version.batchable, discovered.MaxBatchSize)
+		version.setRuns(cfg.runs(version.threads, discovered.ParallelRuns))
 	}
 }
 

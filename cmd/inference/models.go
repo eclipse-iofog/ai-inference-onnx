@@ -151,7 +151,7 @@ func openRepository(cfg config.Config, logger *slog.Logger, running *modelRuntim
 	}
 	sessCfg := sessionConfig(cfg, running.providers)
 	sessCfg.OnState = func(name string, state session.State, models []session.CatalogModel) {
-		logModelState(logger, name, state, models)
+		logModelState(logger, name, state, models, sessCfg.Cores)
 		running.forward(models)
 	}
 	repo, err := session.List(sessCfg, pool)
@@ -238,6 +238,8 @@ func sessionConfig(cfg config.Config, providers []ort.Provider) session.Config {
 		KnowledgeRoot: cfg.KnowledgePath,
 		IntraOp:       cfg.IntraOpThreads,
 		InterOp:       cfg.InterOpThreads,
+		ParallelRuns:  cfg.ParallelRuns,
+		Cores:         usableCores(cgroupRoot),
 		Providers:     providers,
 		CloseFirst:    cfg.ModelReload == config.ReloadCloseFirst,
 	}
@@ -378,9 +380,9 @@ func (m *modelRuntime) admit(name, version string, revision uint64) error {
 	return batch.NotFound(fmt.Sprintf("model %q was not found", name))
 }
 
-func (m *modelRuntime) batchSettings(name, version string) (int, time.Duration, bool) {
+func (m *modelRuntime) batchSettings(name, version string) (queueSettings, bool) {
 	if m == nil || m.repo == nil {
-		return 0, 0, false
+		return queueSettings{}, false
 	}
 	for _, model := range m.repo.Catalog() {
 		if model.Name != name {
@@ -392,12 +394,12 @@ func (m *modelRuntime) batchSettings(name, version string) (int, time.Duration, 
 		}
 		for _, item := range model.Versions {
 			if item.Version == version {
-				return item.MaxBatchSize, delay, true
+				return queueSettings{maxBatch: item.MaxBatchSize, delay: delay, runs: item.ParallelRuns}, true
 			}
 		}
-		return 0, 0, false
+		return queueSettings{}, false
 	}
-	return 0, 0, false
+	return queueSettings{}, false
 }
 
 func (m *modelRuntime) slot(name, version string, revision uint64) batch.Slot {

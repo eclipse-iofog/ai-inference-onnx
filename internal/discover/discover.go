@@ -46,6 +46,10 @@ type Model struct {
 	// MaxQueueDelayMicroseconds is the queue delay from the model file, including 0.
 	// It is nil when the file omits it.
 	MaxQueueDelayMicroseconds *uint64
+	// ParallelRuns is how many runs of one version may be active at a time. It is nil when the model file omits it.
+	ParallelRuns *int
+	// IntraOpThreads is the intra-op thread count, including 0. It is nil when the model file omits it.
+	IntraOpThreads *int
 }
 
 // Version is one selected ONNX file.
@@ -155,6 +159,8 @@ func resolveChild(root, name string) Model {
 	model.Versions = selected
 	model.MaxBatchSize = parsed.MaxBatchSize
 	model.MaxQueueDelayMicroseconds = parsed.MaxQueueDelayMicroseconds
+	model.ParallelRuns = parsed.ParallelRuns
+	model.IntraOpThreads = parsed.IntraOpThreads
 	return model
 }
 

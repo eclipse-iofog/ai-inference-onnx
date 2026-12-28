@@ -92,6 +92,35 @@ func TestModelReload(t *testing.T) {
 	}
 }
 
+func TestParallelRuns(t *testing.T) {
+	for _, tc := range []struct {
+		file, env string
+		want      int
+	}{
+		{"", "", 0},
+		{"modelParallelRuns: 2\n", "", 2},
+		{"modelParallelRuns: 2\n", "1", 1},
+		{"modelParallelRuns: -1\n", "", -1},
+		{"", "many", -1},
+	} {
+		t.Run(tc.file+tc.env, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", AuthDisabled)
+			t.Setenv("CONFIG_PATH", writeConfig(t, tc.file))
+			if tc.env != "" {
+				t.Setenv("MODEL_PARALLEL_RUNS", tc.env)
+			}
+			if tc.want < 0 {
+				mustFail(t)
+				return
+			}
+			if cfg := mustLoad(t); cfg.ParallelRuns != tc.want {
+				t.Fatalf("parallel runs %d", cfg.ParallelRuns)
+			}
+		})
+	}
+}
+
 // TestLoadPrecedence checks that the file overrides defaults and the environment overrides the file.
 func TestLoadPrecedence(t *testing.T) {
 	t.Run("file overrides default and env overrides file", func(t *testing.T) {

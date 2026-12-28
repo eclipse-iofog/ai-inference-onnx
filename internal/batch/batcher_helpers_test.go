@@ -270,6 +270,7 @@ type rigOptions struct {
 	maxBatch int
 	delay    time.Duration
 	capacity int
+	runs     int
 	held     bool
 	recorder Recorder
 	model    string
@@ -290,6 +291,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 		Key:          Key{Model: model, Version: version},
 		MaxBatchSize: o.maxBatch,
 		Delay:        o.delay,
+		Runs:         o.runs,
 		Capacity:     o.capacity,
 		Admit:        r.gate.admit,
 		Pool:         r.pool,
@@ -302,7 +304,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 	}
 	r.b = b
 	t.Cleanup(func() {
-		if r.slot.overlap.Load() {
+		if o.runs <= 1 && r.slot.overlap.Load() {
 			t.Error("two slot calls overlapped")
 		}
 	})

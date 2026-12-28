@@ -12,7 +12,7 @@ import (
 )
 
 // inferQueues keeps one queue for each model version.
-// The queue uses the batch size and delay recorded for that version.
+// The queue uses the batch size, delay and number of parallel runs recorded for that version.
 // When these or the inputs and outputs change, a new queue takes over and the old one runs empty.
 type inferQueues struct {
 	mu           sync.Mutex
@@ -25,13 +25,19 @@ type inferQueues struct {
 	slot         func(name, version string, revision uint64) batch.Slot
 	admit        func(name, version string, revision uint64) error
 	recorder     batch.Recorder
-	settings     func(name, version string) (maxBatch int, delay time.Duration, ok bool)
+	settings     func(name, version string) (queueSettings, bool)
+}
+
+// queueSettings are the values one version's queue is built with.
+type queueSettings struct {
+	maxBatch int
+	delay    time.Duration
+	runs     int
 }
 
 type versionQueue struct {
 	batcher  *batch.Batcher
-	maxBatch int
-	delay    time.Duration
+	settings queueSettings
 	revision uint64
 	waiting  *waitingTotal
 }
@@ -78,14 +84,14 @@ func (q *inferQueues) batcher(name, version string, revision uint64) (*batch.Bat
 			return nil, err
 		}
 	}
-	maxBatch, delay, ok := q.lookup(name, version)
+	settings, ok := q.lookup(name, version)
 	if !ok {
 		return nil, batch.NotFound(fmt.Sprintf("version %q was not found", version))
 	}
 	key := batch.Key{Model: name, Version: version}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if item := q.items[key]; item != nil && item.maxBatch == maxBatch && item.delay == delay && item.revision == revision {
+	if item := q.items[key]; item != nil && item.settings == settings && item.revision == revision {
 		return item.batcher, nil
 	}
 	var slot batch.Slot
@@ -106,8 +112,9 @@ func (q *inferQueues) batcher(name, version string, revision uint64) (*batch.Bat
 	}
 	created, err := batch.New(batch.Config{
 		Key:          key,
-		MaxBatchSize: maxBatch,
-		Delay:        delay,
+		MaxBatchSize: settings.maxBatch,
+		Delay:        settings.delay,
+		Runs:         settings.runs,
 		Capacity:     q.capacity,
 		Admit:        admit,
 		Pool:         q.pool,
@@ -122,13 +129,13 @@ func (q *inferQueues) batcher(name, version string, revision uint64) (*batch.Bat
 	if q.items == nil {
 		q.items = make(map[batch.Key]*versionQueue)
 	}
-	q.items[key] = &versionQueue{batcher: created, maxBatch: maxBatch, delay: delay, revision: revision, waiting: waiting}
+	q.items[key] = &versionQueue{batcher: created, settings: settings, revision: revision, waiting: waiting}
 	return created, nil
 }
 
-func (q *inferQueues) lookup(name, version string) (int, time.Duration, bool) {
+func (q *inferQueues) lookup(name, version string) (queueSettings, bool) {
 	if q.settings == nil {
-		return 0, 0, false
+		return queueSettings{}, false
 	}
 	return q.settings(name, version)
 }

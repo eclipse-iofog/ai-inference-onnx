@@ -31,6 +31,7 @@ Listeners bind all interfaces. REST listens on 8000, gRPC on 8001, and metrics o
 | `tlsCA` | `TLS_CA` | unset. Set only when clients must present a certificate |
 | `logLevel` | `LOG_LEVEL` | `info`. An empty value counts as unset |
 | `intraOpThreads` | `INTRA_OP_THREADS` | `1` |
+| `modelParallelRuns` | `MODEL_PARALLEL_RUNS` | `0`, automatic. See [Scheduling](scheduling.md#parallel-runs) |
 | `interOpThreads` | `INTER_OP_THREADS` | `1` |
 | `maxPayloadBytes` | `MAX_PAYLOAD_BYTES` | 32 MiB |
 | `maxInflightBytes` | `MAX_INFLIGHT_BYTES` | 4 × `maxPayloadBytes`, 128 MiB |
@@ -126,4 +127,4 @@ The dashboard process has its own `LOG_LEVEL`, `TLS_ENABLED`, `TLS_CERT`, `TLS_K
 
 ## Model file
 
-An optional `config.pbtxt` in the model directory may set `default_model_filename`, `max_batch_size`, `version_policy`, and `dynamic_batching.max_queue_delay_microseconds`, as described in [the model file guide](../user-guide/config-pbtxt.md). How those batch settings apply to the one queue per version is in [Scheduling](scheduling.md). The container user, `supplementalGroups`, and the `/var/cache/inference` volume are in [Images](images.md). They are not keys in this file.
+An optional `config.pbtxt` in the model directory may set `default_model_filename`, `max_batch_size`, `version_policy`, `dynamic_batching.max_queue_delay_microseconds`, `instance_group.count`, and the parameter `intra_op_thread_count`, as described in [the model file guide](../user-guide/config-pbtxt.md). How those batch settings apply to the one queue per version is in [Scheduling](scheduling.md). The container user, `supplementalGroups`, and the `/var/cache/inference` volume are in [Images](images.md). They are not keys in this file.

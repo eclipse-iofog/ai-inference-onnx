@@ -15,7 +15,7 @@ import (
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
 )
 
-// beforeRuntime runs while a version holds its execution slot, before the runtime is called.
+// beforeRuntime runs while a run holds one of the version's execution slots, before the runtime is called.
 // It is nil outside tests.
 var beforeRuntime func(backing []tensorMemory)
 
@@ -91,10 +91,15 @@ type versionSession struct {
 	maxBatch  int
 	warmed    bool
 	revision  uint64
+	threads   int
+	runs      int
 	// dataPath and data are the external data file this session was opened with.
 	dataPath string
 	data     fileID
-	slot     sync.Mutex
+	// limit bounds the active runs. Each run also holds slot for reading.
+	// Holding slot for writing means that no run is active and none can start.
+	limit *runLimit
+	slot  sync.RWMutex
 }
 
 // Load resolves every model directory and opens one session per selected version.
@@ -242,12 +247,14 @@ func (r *Repository) add(item *loadedModel) {
 func (r *Repository) openVersions(cfg Config, item *loadedModel, discovered discover.Model) ([]*versionSession, error) {
 	opened := make([]*versionSession, 0, len(discovered.Versions))
 	for _, version := range discovered.Versions {
-		sess, err := ort.Open(version.Path, cfg.IntraOp, cfg.InterOp, cfg.Providers)
+		threads := cfg.threads(discovered.IntraOpThreads)
+		sess, err := ort.Open(version.Path, threads, cfg.InterOp, cfg.Providers)
 		if err != nil {
 			r.retire(item, opened)
 			return nil, err
 		}
-		running := &versionSession{version: version.Version, session: sess}
+		runs := cfg.runs(threads, discovered.ParallelRuns)
+		running := &versionSession{version: version.Version, session: sess, threads: threads, runs: runs, limit: newRunLimit(runs)}
 		running.prepare(discovered.MaxBatchSize)
 		r.mu.Lock()
 		item.track(version.Version, 1)
@@ -419,6 +426,11 @@ func (v *versionSession) prepare(override *int) {
 	v.outputs = v.session.Outputs()
 	v.batchable = shapesBatchable(v.inputs, v.outputs)
 	v.maxBatch = effectiveMaxBatch(v.batchable, override)
+}
+
+func (v *versionSession) setRuns(runs int) {
+	v.runs = runs
+	v.limit.set(runs)
 }
 
 func shapesBatchable(inputs, outputs []ort.TensorInfo) bool {

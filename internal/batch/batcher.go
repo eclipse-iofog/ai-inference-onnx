@@ -19,7 +19,7 @@ type Pool interface {
 	Put(b []byte)
 }
 
-// Slot runs one batch on a version's single execution slot.
+// Slot runs one batch on one of a version's execution slots. With more than one, it is called from several goroutines at once.
 // inputs are in model order. A one-request batch passes that caller's tensors unchanged.
 // release returns the memory behind outputs and may be nil. The batcher calls it once, after it has read the outputs.
 type Slot func(ctx context.Context, inputs []Tensor) (outputs []Tensor, release func(), err error)
@@ -40,7 +40,9 @@ type Config struct {
 	MaxBatchSize int
 	// Delay is the recorded queue delay. Zero starts no timer.
 	Delay time.Duration
-	// Capacity is how many requests may wait. The batch inside the slot is not counted.
+	// Runs is how many batches may run at a time. Zero is one.
+	Runs int
+	// Capacity is how many requests may wait. A batch that runs is not counted.
 	Capacity int
 	// Admit is the call gate. It returns nil when a run may proceed. A nil function always admits.
 	Admit func() error
@@ -60,7 +62,7 @@ type Config struct {
 }
 
 // Batcher is the queue of one model version.
-// It stacks compatible waiting requests on axis 0 and calls the slot one batch at a time.
+// It stacks compatible waiting requests on axis 0 and calls the slot for up to Config.Runs batches at a time.
 type Batcher struct {
 	cfg  Config
 	wake chan struct{}
@@ -68,6 +70,7 @@ type Batcher struct {
 	mu       sync.Mutex
 	queue    []*waiter
 	draining bool
+	running  int
 }
 
 // Reply is the outputs of one caller.
@@ -105,6 +108,7 @@ type outcome struct {
 var (
 	errNoSlot     = errors.New("batcher needs a slot function")
 	errNoPool     = errors.New("batcher needs a buffer pool")
+	errRuns       = errors.New("parallel runs must not be negative")
 	errCapacity   = errors.New("queue capacity must be at least 1")
 	errBatchSize  = errors.New("max batch size must not be negative")
 	errDelay      = errors.New("queue delay must not be negative")
@@ -118,6 +122,8 @@ func New(cfg Config) (*Batcher, error) {
 		return nil, errNoSlot
 	case cfg.Pool == nil:
 		return nil, errNoPool
+	case cfg.Runs < 0:
+		return nil, errRuns
 	case cfg.Capacity < 1:
 		return nil, errCapacity
 	case cfg.MaxBatchSize < 0:
@@ -126,6 +132,7 @@ func New(cfg Config) (*Batcher, error) {
 		return nil, errDelay
 	default:
 	}
+	cfg.Runs = max(cfg.Runs, 1)
 	if cfg.Clock == nil {
 		cfg.Clock = SystemClock()
 	}
@@ -165,10 +172,7 @@ func (b *Batcher) Infer(ctx context.Context, req *Request) (*Reply, error) {
 	b.queue = append(b.queue, w)
 	b.publishPending()
 	b.signal()
-	if !b.draining {
-		b.draining = true
-		go b.drain()
-	}
+	b.startDrain()
 	b.mu.Unlock()
 
 	return b.wait(w, queueTimeout(req.Parameters.Timeout))
@@ -263,7 +267,17 @@ func (b *Batcher) signal() {
 	}
 }
 
-// drain runs batches until the queue is empty. Only one drain runs at a time, so the slot is never called twice at once.
+// startDrain forms the next batches when requests wait and a run may start. The caller holds mu.
+func (b *Batcher) startDrain() {
+	if b.draining || len(b.queue) == 0 || b.running >= b.cfg.Runs {
+		return
+	}
+	b.draining = true
+	go b.drain()
+}
+
+// drain starts batches until the queue is empty or every run is taken. Only one drain is active at a time.
+// While every run is taken, no batch is formed, so waiting requests can still join one.
 func (b *Batcher) drain() {
 	for {
 		b.mu.Lock()
@@ -271,7 +285,7 @@ func (b *Batcher) drain() {
 		case <-b.wake:
 		default:
 		}
-		if len(b.queue) == 0 {
+		if len(b.queue) == 0 || b.running >= b.cfg.Runs {
 			b.draining = false
 			b.mu.Unlock()
 			return
@@ -293,8 +307,15 @@ func (b *Batcher) drain() {
 		}
 		b.queue = slices.Delete(b.queue, 0, n)
 		b.publishPending()
+		b.running++
 		b.mu.Unlock()
-		b.run(batch)
+		go func() {
+			b.run(batch)
+			b.mu.Lock()
+			b.running--
+			b.startDrain()
+			b.mu.Unlock()
+		}()
 	}
 }
 
