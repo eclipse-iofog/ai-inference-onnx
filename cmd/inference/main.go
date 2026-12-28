@@ -7,6 +7,7 @@
 // A NATS server that cannot be reached is retried in the background and does not stop the process.
 // Invalid settings or an unusable Edgelet signing key stop the process before it listens.
 // When the runtime library is available, model sessions start from the model and knowledge directories.
+// The ports open first. A call to a model that is still loading is refused, and the other models already serve.
 // A signal stops listeners, closes those sessions, and then releases the runtime.
 // The process writes one JSON log to standard output.
 // After settings load, each line names this process and its server id.
@@ -75,7 +76,7 @@ func run() int {
 
 	// notes receives a copy of the model list after a state is stored.
 	notes := make(chan []metrics.ModelState, 16)
-	models := startModels(cfg, logger, notes)
+	models := listModels(cfg, logger, notes)
 	// budget counts the request bytes of REST, gRPC and NATS together.
 	budget := batch.NewBudget(cfg.MaxInflightBytes)
 	api := httpapi.New(checker, models.ready)
@@ -175,6 +176,7 @@ func run() int {
 	go func() {
 		errCh <- serveMetrics(metricsServer, metricsLn)
 	}()
+	models.load()
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)

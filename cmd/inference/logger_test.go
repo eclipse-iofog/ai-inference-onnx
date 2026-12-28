@@ -28,6 +28,7 @@ func TestModelStateLines(t *testing.T) {
 	logModelState(logger, "broken", session.Unavailable, []session.CatalogModel{{
 		Name:   "broken",
 		Reason: "model file is missing",
+		Detail: "open /models/broken/model.onnx: model file is missing",
 	}})
 	logger.Debug("request timing")
 
@@ -41,7 +42,7 @@ func TestModelStateLines(t *testing.T) {
 	if !strings.EqualFold(lines[1].Level, "info") || lines[1].Msg != "model" || lines[1].State != string(session.Loading) {
 		t.Fatalf("load line %+v", lines[1])
 	}
-	if !strings.EqualFold(lines[2].Level, "warn") || lines[2].Msg != "model" || lines[2].State != string(session.Unavailable) || lines[2].Reason != "model file is missing" {
+	if !strings.EqualFold(lines[2].Level, "warn") || lines[2].Msg != "model" || lines[2].State != string(session.Unavailable) || lines[2].Reason != "open /models/broken/model.onnx: model file is missing" {
 		t.Fatalf("unavailable line %+v", lines[2])
 	}
 	if strings.Contains(strings.ToLower(buf.String()), "debug") || strings.Contains(buf.String(), "request timing") {

@@ -89,6 +89,9 @@ func logModelState(logger *slog.Logger, name string, state session.State, models
 func modelReason(name string, models []session.CatalogModel) string {
 	for _, model := range models {
 		if model.Name == name {
+			if model.Detail != "" {
+				return model.Detail
+			}
 			return model.Reason
 		}
 	}

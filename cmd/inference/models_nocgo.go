@@ -22,11 +22,14 @@ var (
 // This build does not load the runtime library, so the set stays empty and ready stays false.
 type modelRuntime struct{}
 
-// startModels leaves the model set empty.
+// listModels leaves the model set empty.
 // notes is unused because this build does not load models.
-func startModels(config.Config, *slog.Logger, chan<- []metrics.ModelState) *modelRuntime {
+func listModels(config.Config, *slog.Logger, chan<- []metrics.ModelState) *modelRuntime {
 	return &modelRuntime{}
 }
+
+// load does nothing. This build does not load models.
+func (m *modelRuntime) load() {}
 
 // modelStates returns no versions. This build does not load models.
 func (m *modelRuntime) modelStates() []metrics.ModelState {

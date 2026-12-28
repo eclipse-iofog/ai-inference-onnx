@@ -15,7 +15,7 @@ The log never contains the static token, a bearer token, a JWT, the creds file, 
 1. `GET /v2/health/live`. A failed connection means the process is down or the port is unpublished. Live 200 means the process can answer, including when every model is `UNAVAILABLE`.
 2. `GET /v2/health/ready`. Ready 200 means at least one ONNX model is `READY`. Ready false with live true means no model can serve.
 3. `POST /v2/repository/index` with `{}`. Read `state` and `reason` for the directory. `GET /v2/models` hides a directory that selected no version. The index shows it.
-4. Read the log for that model. `info` message `model` is `READY` or a load starting. `warn` message `model` is `UNAVAILABLE` and includes `reason`.
+4. Read the log for that model. `info` message `model` is `READY` or a load starting. `warn` message `model` is `UNAVAILABLE` and includes `reason`, with the full path of a file that could not load.
 
 Reasons you will meet, and what to change:
 

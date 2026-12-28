@@ -38,7 +38,7 @@ curl -sS -D - http://127.0.0.1:8000/v2/health/live -o /dev/null
 curl -sS -D - http://127.0.0.1:8000/v2/health/ready -o /dev/null
 ```
 
-Both are open, with no token, in every authentication mode. Live is 200 when the process can answer, including when no model has loaded. Ready is 200 when at least one ONNX model is `READY`. Ready is not 200 while the only model is still `LOADING`.
+Both are open, with no token, in every authentication mode. Live is 200 when the process can answer, including when no model has loaded. Ready is 200 when at least one ONNX model is `READY`. Ready is not 200 while the only model is still `LOADING`. The ports open before the models load, so live is 200 within the first moments of a start, however large the models are.
 
 ## Read the server
 
@@ -98,7 +98,7 @@ A directory with no ONNX file is absent from this list. `GET /v2/models/add` ret
 
 Every later infer call uses these names, datatypes, and shapes. A `-1` in a shape is a variable dimension. You choose the length in the request. The `add` model has fixed lengths, so the request shape is `[2, 3]` and no other shape.
 
-`GET /v2/models/add/ready` is 200 with an empty body when version `"1"` can serve. A model that is `LOADING` is 503 with `{"error":"model is loading"}`. A model that is `UNAVAILABLE` is 400, and the error text is the load reason.
+`GET /v2/models/add/ready` is 200 with an empty body when version `"1"` can serve. A model that is `LOADING` is 503 with `{"error":"model is loading"}`. A model that is `UNAVAILABLE` is also 503, and the error text is the load reason.
 
 Omit `/versions/1` and the server chooses the served version. For this flat model that version is `"1"`. `latest` and `v1` are 404. A version is a decimal integer with no leading zero.
 

@@ -129,14 +129,14 @@ func TestModelMetadata(t *testing.T) {
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/add/versions/01", http.StatusNotFound)
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/missing", http.StatusNotFound)
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/zeta", http.StatusServiceUnavailable)
-	assertRouteError(t, srv, http.MethodGet, "/v2/models/alpha", http.StatusBadRequest)
-	assertRouteError(t, srv, http.MethodGet, "/v2/models/plain", http.StatusBadRequest)
+	assertRouteError(t, srv, http.MethodGet, "/v2/models/alpha", http.StatusServiceUnavailable)
+	assertRouteError(t, srv, http.MethodGet, "/v2/models/plain", http.StatusServiceUnavailable)
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/plain/versions/1", http.StatusNotFound)
 
 	loading := call(t, srv, http.MethodGet, "/v2/models/zeta", "")
 	assertErrorText(t, loading, http.StatusServiceUnavailable, "model is loading")
 	unavailable := call(t, srv, http.MethodGet, "/v2/models/alpha/versions/1", "")
-	assertErrorText(t, unavailable, http.StatusBadRequest, "session could not be opened")
+	assertErrorText(t, unavailable, http.StatusServiceUnavailable, "session could not be opened")
 }
 
 func TestModelReady(t *testing.T) {
@@ -155,7 +155,7 @@ func TestModelReady(t *testing.T) {
 	loadingVersion := call(t, srv, http.MethodGet, "/v2/models/zeta/versions/1/ready", "")
 	assertErrorText(t, loadingVersion, http.StatusServiceUnavailable, "model is loading")
 	unavailable := call(t, srv, http.MethodGet, "/v2/models/alpha/ready", "")
-	assertErrorText(t, unavailable, http.StatusBadRequest, "session could not be opened")
+	assertErrorText(t, unavailable, http.StatusServiceUnavailable, "session could not be opened")
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/missing/ready", http.StatusNotFound)
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/add/versions/2/ready", http.StatusNotFound)
 	assertRouteError(t, srv, http.MethodGet, "/v2/models/add/versions/latest/ready", http.StatusNotFound)

@@ -32,10 +32,12 @@ The engine reads the signature from the `.onnx` file: each input and output has 
 | State | Meaning | Infer |
 |---|---|---|
 | `READY` | A session is open and the model can run | The call runs |
-| `LOADING` | A session is opening, including during a reload | 503. Retry |
-| `UNAVAILABLE` | The directory is known and cannot run | 400. The repository index carries the `reason` |
+| `LOADING` | The model waits for its session, at the start or during a reload | 503 with `model is loading`. Retry |
+| `UNAVAILABLE` | The directory is known and cannot run | 503 with the load reason. Retrying helps only after the model is fixed. The repository index carries the same `reason` |
 
 There is no `UNLOADING` state.
+
+At the start, the engine lists every model, opens the ports, and then loads the models one after another. A model that is `READY` serves while the others load.
 
 Server live means the process can answer. `GET /v2/health/live` is that check. It stays open in every authentication mode. Server ready means at least one ONNX model is `READY`. `GET /v2/health/ready` is that check. A directory with no ONNX file is `UNAVAILABLE` and does not clear server ready while another model is `READY`. When the only model is `LOADING` or `UNAVAILABLE`, server ready is false.
 

@@ -60,13 +60,12 @@ The HTTP column is the status [Call infer on REST](infer-rest.md) returns for th
 |---|---|---|
 | `OK` | 200 | The outputs are the result |
 | `INVALID_ARGUMENT` | 400 | The tensor or the parameter cannot run, including a body over the payload limit |
-| `FAILED_PRECONDITION` | 400 | The model is `UNAVAILABLE` |
 | `UNAUTHENTICATED` | 401 | The token is missing or invalid |
 | `PERMISSION_DENIED` | 403 | The token's rule does not allow the call |
 | `NOT_FOUND` | 404 | The model or the version is unknown |
 | `CANCELED` | 400 | The caller canceled |
 | `DEADLINE_EXCEEDED` | 504 | The queue timeout elapsed, or the call deadline elapsed |
-| `UNAVAILABLE` | 503 | The model is `LOADING`, the queue is full, or all callers together hold too many bytes |
+| `UNAVAILABLE` | 503 | The model is `LOADING` or `UNAVAILABLE`, the queue is full, or all callers together hold too many bytes |
 | `UNIMPLEMENTED` | 501 | Load and unload |
 | `INTERNAL` | 500 | The run did not finish |
 

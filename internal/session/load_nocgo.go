@@ -23,6 +23,16 @@ func Load(cfg Config, pool *Pool) (*Repository, error) {
 	return repo, errRuntimeUnavailable
 }
 
+// List reports that no model can be loaded, as Load does.
+func List(cfg Config, pool *Pool) (*Repository, error) {
+	return Load(cfg, pool)
+}
+
+// Sync reports that no model can be loaded.
+func (*Repository) Sync(context.Context, Config) error {
+	return errRuntimeUnavailable
+}
+
 // OnState accepts a state function.
 // This build does not load models, so the function is not called.
 func (*Repository) OnState(StateFunc) {}

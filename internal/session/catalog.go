@@ -37,6 +37,7 @@ func (m *loadedModel) catalog() CatalogModel {
 		Name:                   m.name,
 		State:                  m.state,
 		Reason:                 m.reason,
+		Detail:                 m.detail,
 		QueueDelayMicroseconds: m.queueDelay,
 		QueueDelaySet:          m.queueDelaySet,
 	}
