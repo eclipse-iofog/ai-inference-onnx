@@ -77,6 +77,11 @@ type Model struct {
 	ComputeDuration uint64
 	// ModelReady is 1 when the version is ready and 0 otherwise.
 	ModelReady uint64
+	// Buckets counts the requests that returned a result within each of the snapshot's Bounds, and then all of them.
+	// It is empty when the engine does not report it. It is shared with the store and must not be changed.
+	Buckets []uint64
+	// LoadTime is how long the version took to load. Zero means it was not loaded, or the engine does not report it.
+	LoadTime time.Duration
 }
 
 // BatchSize is Count divided by ExecCount.
@@ -92,6 +97,9 @@ type Sample struct {
 	// Models is the model list on this snapshot, ordered by name and then by version.
 	// It is shared with the store and must not be changed.
 	Models []Model
+	// Bounds are the upper bounds of the models' Buckets, in seconds. It is empty when the engine does not report them.
+	// It is shared with the store and must not be changed.
+	Bounds []float64
 }
 
 // Engine is one engine from its newest snapshot.
@@ -123,6 +131,12 @@ type Engine struct {
 	// ORTVersion is the ONNX Runtime version on the newest snapshot.
 	// Empty means that snapshot did not name a version.
 	ORTVersion string
+	// QueueCapacity is how many requests may wait for each model version. Zero means the engine does not report it.
+	QueueCapacity uint64
+	// Bytes are the request bytes that were reserved at the newest snapshot.
+	Bytes uint64
+	// BytesLimit is the most request bytes that the engine reserves. Zero means the engine does not report it.
+	BytesLimit uint64
 	// Models is the newest snapshot's model list, ordered by name and then by version.
 	Models []Model
 	// Samples are kept snapshots, oldest first.

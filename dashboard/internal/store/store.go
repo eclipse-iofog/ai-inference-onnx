@@ -68,6 +68,10 @@ type snapshot struct {
 	natsConnected      bool
 	executionProviders []string
 	ortVersion         string
+	bounds             []float64
+	queueCapacity      uint64
+	bytes              uint64
+	bytesLimit         uint64
 	models             []Model
 }
 
@@ -273,7 +277,7 @@ func engineView(id string, rec *engineRec, heard time.Time) Engine {
 	last := rec.newest()
 	samples := make([]Sample, len(rec.samples))
 	for i, item := range rec.samples {
-		samples[i] = Sample{At: item.at, Models: item.snap.models}
+		samples[i] = Sample{At: item.at, Models: item.snap.models, Bounds: item.snap.bounds}
 	}
 	snap := last.snap
 	return Engine{
@@ -288,6 +292,9 @@ func engineView(id string, rec *engineRec, heard time.Time) Engine {
 		NATSConnected:      snap.natsConnected,
 		ExecutionProviders: cloneStrings(snap.executionProviders),
 		ORTVersion:         snap.ortVersion,
+		QueueCapacity:      snap.queueCapacity,
+		Bytes:              snap.bytes,
+		BytesLimit:         snap.bytesLimit,
 		Models:             cloneModels(snap.models),
 		Samples:            samples,
 	}

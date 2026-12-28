@@ -115,13 +115,20 @@ func (r *Registry) Snapshot(meta SnapshotMeta) ([]byte, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	values, err := r.gatherValues()
-	if err != nil {
+	families, err := r.prom.Gather()
+	if err != nil && len(families) == 0 {
 		return nil, err
 	}
+	values := gaugesAndCounters(families)
 	models := make([]snapshotModel, 0, len(r.known))
+	times := requestBuckets(families)
 	for _, item := range r.known {
-		models = append(models, modelDocument(item, values))
+		doc := modelDocument(item, values)
+		doc.RequestBuckets = times[versionKey{model: item.Model, version: item.Version}]
+		if doc.RequestBuckets == nil {
+			doc.RequestBuckets = make([]uint64, len(timeBuckets)+1)
+		}
+		models = append(models, doc)
 	}
 	sortModels(models)
 	providers := meta.ExecutionProviders
@@ -140,6 +147,10 @@ func (r *Registry) Snapshot(meta SnapshotMeta) ([]byte, error) {
 		MicroserviceName:   meta.MicroserviceName,
 		NodeUID:            meta.NodeUID,
 		ApplicationName:    meta.ApplicationName,
+		RequestBounds:      timeBuckets,
+		QueueCapacity:      optional(values, nameQueueCapacity),
+		Bytes:              optional(values, nameBytes),
+		BytesLimit:         optional(values, nameBytesLimit),
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
@@ -160,6 +171,11 @@ type snapshotDoc struct {
 	MicroserviceName   string          `json:"microservice_name,omitempty"`
 	NodeUID            string          `json:"node_uid,omitempty"`
 	ApplicationName    string          `json:"application_name,omitempty"`
+	// RequestBounds are the upper bounds of RequestBuckets on every model, in seconds, without the last one, which has no limit.
+	RequestBounds []float64 `json:"inference_request_seconds_le"`
+	QueueCapacity *uint64   `json:"inference_queue_capacity,omitempty"`
+	Bytes         *uint64   `json:"inference_inflight_bytes,omitempty"`
+	BytesLimit    *uint64   `json:"inference_inflight_bytes_limit,omitempty"`
 }
 
 type snapshotModel struct {
@@ -176,6 +192,10 @@ type snapshotModel struct {
 	Waiting uint64 `json:"inference_queue_duration_us"`
 	Compute uint64 `json:"inference_compute_infer_duration_us"`
 	Ready   uint64 `json:"inference_model_ready"`
+	// RequestBuckets counts the requests that returned a result within each bound. The last number is all of them.
+	RequestBuckets []uint64 `json:"inference_request_seconds_bucket"`
+	// LoadTime is in seconds. It is absent until the version was loaded once.
+	LoadTime float64 `json:"inference_model_load_seconds,omitempty"`
 }
 
 type counts struct {
@@ -213,6 +233,8 @@ func modelDocument(item ModelState, values map[seriesKey]float64) snapshotModel 
 		Waiting: whole(values[labels.named(nameWaiting)]),
 		Compute: whole(values[labels.named(nameCompute)]),
 		Ready:   whole(values[labels.named(nameReady)]),
+
+		LoadTime: values[labels.named(nameLoadTime)],
 	}
 }
 
@@ -247,11 +269,45 @@ func compareVersion(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-func (r *Registry) gatherValues() (map[seriesKey]float64, error) {
-	families, err := r.prom.Gather()
-	if err != nil && len(families) == 0 {
-		return nil, err
+// optional returns the value of a series without labels, or nil when this process does not have it.
+func optional(values map[seriesKey]float64, name string) *uint64 {
+	value, ok := values[seriesKey{name: name}]
+	if !ok {
+		return nil
 	}
+	n := whole(value)
+	return &n
+}
+
+// requestBuckets returns the cumulative counts of the request time for each version, one for each bound and then the total.
+func requestBuckets(families []*dto.MetricFamily) map[versionKey][]uint64 {
+	out := make(map[versionKey][]uint64)
+	for _, family := range families {
+		if family.GetName() != nameRequestTime {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			var key versionKey
+			for _, label := range metric.GetLabel() {
+				switch label.GetName() {
+				case "model":
+					key.model = label.GetValue()
+				case "version":
+					key.version = label.GetValue()
+				}
+			}
+			histogram := metric.GetHistogram()
+			counts := make([]uint64, 0, len(timeBuckets)+1)
+			for _, bucket := range histogram.GetBucket() {
+				counts = append(counts, bucket.GetCumulativeCount())
+			}
+			out[key] = append(counts, histogram.GetSampleCount())
+		}
+	}
+	return out
+}
+
+func gaugesAndCounters(families []*dto.MetricFamily) map[seriesKey]float64 {
 	values := make(map[seriesKey]float64)
 	for _, family := range families {
 		name := family.GetName()
@@ -274,7 +330,7 @@ func (r *Registry) gatherValues() (map[seriesKey]float64, error) {
 			values[key] = value
 		}
 	}
-	return values, nil
+	return values
 }
 
 func metricValue(metric *dto.Metric) (float64, bool) {

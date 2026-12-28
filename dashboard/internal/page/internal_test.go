@@ -20,10 +20,50 @@ func TestFormats(t *testing.T) {
 		{sentence("model was not found"), "Model was not found."}, {sentence("model.onnx: closed."), "model.onnx: closed."}, {sentence(" "), ""},
 		{shortID("node-1"), "node-1"}, {shortID("abcdefghijklmnopqrstuvwxyz"), "abcdefghijkl…"},
 		{versionText("3"), "v3"}, {versionText("beta"), "beta"},
+		{formatSeconds(20 * time.Millisecond), "<0.1 s"}, {formatSeconds(1240 * time.Millisecond), "1.2 s"}, {formatSeconds(75 * time.Second), "75 s"}, {formatMiB(3 << 19), "1.5"}, {formatMiB(1), "<0.1"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)
 		}
+	}
+}
+
+func TestQuantile(t *testing.T) {
+	bounds := []float64{0.01, 0.1, 1}
+	for name, tc := range map[string]struct {
+		s           spread
+		ms          float64
+		over, known bool
+	}{
+		"nothing":               {s: spread{bounds: bounds, within: []float64{0, 0, 0, 0}}},
+		"all in the first":      {s: spread{bounds: bounds, within: []float64{4, 4, 4, 4}}, ms: 9.5, known: true},
+		"exactly at a bound":    {s: spread{bounds: bounds, within: []float64{95, 100, 100, 100}}, ms: 10, known: true},
+		"over an empty bucket":  {s: spread{bounds: bounds, within: []float64{50, 50, 100, 100}}, ms: 910, known: true},
+		"above the last bound":  {s: spread{bounds: bounds, within: []float64{0, 0, 90, 100}}, ms: 1000, over: true, known: true},
+		"some requests missing": {s: spread{bounds: bounds, within: []float64{4, 4, 4, 4}, partial: true}},
+	} {
+		ms, over, known := tc.s.quantile(0.95)
+		if math.Abs(ms-tc.ms) > 1e-9 || over != tc.over || known != tc.known {
+			t.Errorf("%s: %g ms, over %t, known %t", name, ms, over, known)
+		}
+	}
+	if text, known := (totals{known: true, times: spread{bounds: bounds, within: []float64{0, 0, 0, 1}}}).most(); text != ">1,000" || !known {
+		t.Errorf("above the last bound: %q", text)
+	}
+}
+
+// TestSpreadAddKeepsItsSource adds twice, because the pages add the same steps for several sums.
+func TestSpreadAddKeepsItsSource(t *testing.T) {
+	one := spread{bounds: []float64{1}, within: []float64{1, 2}}
+	var sum spread
+	sum.add(one)
+	sum.add(one)
+	if one.within[1] != 2 || sum.within[1] != 4 || sum.partial {
+		t.Fatalf("source %v, sum %+v", one.within, sum)
+	}
+	sum.add(spread{bounds: []float64{2}, within: []float64{1, 1}})
+	if !sum.partial {
+		t.Fatal("counts for other bounds were added")
 	}
 }
 

@@ -23,6 +23,9 @@ type model struct {
 	success, rejected, backend, cancel uint64
 	request, queue, compute            uint64
 	count, runs, pending               uint64
+	// buckets and load are sent only when they are set, as an older engine does not have them.
+	buckets []uint64
+	load    float64
 }
 
 type engine struct {
@@ -30,6 +33,9 @@ type engine struct {
 	notReady            bool
 	providers           []string
 	models              []model
+	bounds              []float64
+	// limits are the queue capacity, the reserved bytes, and their limit.
+	limits []uint64
 }
 
 // clockStore is a store whose time the test sets.
@@ -62,12 +68,25 @@ func (s *clockStore) send(t *testing.T, eng engine) {
 			"inference_request_duration_us":   m.request, "inference_queue_duration_us": m.queue,
 			"inference_compute_infer_duration_us": m.compute, "inference_model_ready": 0,
 		})
+		if m.buckets != nil {
+			models[len(models)-1]["inference_request_seconds_bucket"] = m.buckets
+		}
+		if m.load > 0 {
+			models[len(models)-1]["inference_model_load_seconds"] = m.load
+		}
 	}
-	body, err := json.Marshal(map[string]any{
+	doc := map[string]any{
 		"schema": 1, "server_id": eng.id, "live": true, "ready": !eng.notReady, "nats_connected": true,
 		"node_uid": eng.node, "microservice_name": eng.name, "application_name": eng.app,
 		"execution_providers": eng.providers, "ort_version": "1.31.0", "models": models,
-	})
+	}
+	if eng.bounds != nil {
+		doc["inference_request_seconds_le"] = eng.bounds
+	}
+	if eng.limits != nil {
+		doc["inference_queue_capacity"], doc["inference_inflight_bytes"], doc["inference_inflight_bytes_limit"] = eng.limits[0], eng.limits[1], eng.limits[2]
+	}
+	body, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,9 +204,79 @@ func TestFiguresAreTheIncreaseInTheWindow(t *testing.T) {
 	one := enginePage(t, s, "engine-a", "")
 	contains(t, one, "<h1>inspect</h1>", ">Overloaded</span>", "<dt>Runs on</dt><dd>CUDA, then CPU</dd>", ">1.31.0</dd>", "All for surface",
 		"Rejected: queue full or timeout: 4", "Running the model: 30 ms", "Waiting in the queue: 70 ms", "surface v3: 10.0")
-	if got := row(t, one, "surface"); got != "surface v3 Ready 10.0 2.0% 7 2.0 100 ms" {
+	if got := row(t, one, "surface"); got != "surface v3 Ready 10.0 2.0% 7 2.0 – 100 ms" {
 		t.Fatalf("engine model row %q", got)
 	}
+}
+
+// spreadEngine sends two snapshots. Between them, 100 requests finish: 90 within 10 ms and 10 between 10 and 20 ms.
+func spreadEngine(t *testing.T, s *clockStore, id string) {
+	t.Helper()
+	eng := engine{id: id, bounds: []float64{0.01, 0.02}, limits: []uint64{8, 96 << 20, 128 << 20}, models: []model{
+		{name: "surface", version: "3", success: 1000, buckets: []uint64{0, 0, 1000}, load: 1.24},
+		{name: "idle", version: "1", buckets: []uint64{0, 0, 0}, pending: 2},
+	}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	m := &eng.models[0]
+	m.success, m.request, m.compute, m.pending = 1100, 100*8_000, 100*8_000, 7
+	m.buckets = []uint64{90, 100, 1100}
+	s.send(t, eng)
+}
+
+func TestSpreadAndLimits(t *testing.T) {
+	s := newStore()
+	spreadEngine(t, s, "engine-a")
+	body := enginePage(t, s, "engine-a", "")
+	contains(t, body,
+		`<div>95% finish within</div><div class="figure-value">15<span class="figure-unit">ms</span></div>`,
+		`<div>Waiting now</div><div class="figure-value is-warning">9<`,
+		`<div>Request memory</div><div class="figure-value">75.0<span class="figure-unit">%</span></div><div>96.0 of 128 MiB reserved</div>`,
+	)
+	if got := row(t, body, "surface"); got != "surface v3 Ready 10.0 0% 7 of 8 – 1.2 s 8.0 ms 95% within 15 ms" {
+		t.Fatalf("row %q", got)
+	}
+	if got := row(t, body, "idle"); got != "idle v1 Ready 0 0% 2 of 8 – – No requests" {
+		t.Fatalf("idle row %q", got)
+	}
+	contains(t, body, `<td class="num is-warning">7 of 8</td>`, `<td class="num">2 of 8</td>`)
+	contains(t, row(t, models(t, s, page.Filter{}), "surface"), "7 8.0 ms 95% within 15 ms")
+	idle := enginePage(t, s, "engine-a", "idle")
+	contains(t, idle, `<div>95% finish within</div><div class="figure-value">–</div><div>No finished requests</div>`, `<div class="figure-value">2<`)
+}
+
+// TestOlderEngineHidesTheSpread has one engine that does not send the spread, so no time is true for both.
+func TestOlderEngineHidesTheSpread(t *testing.T) {
+	s := newStore()
+	spreadEngine(t, s, "engine-a")
+	contains(t, overview(t, s, up), `<div class="figure-value">15<span class="figure-unit">ms</span></div><div>Requests with a result</div>`)
+	old := engine{id: "engine-old", models: []model{{name: "surface", version: "3"}}}
+	s.send(t, old)
+	s.after(10 * time.Second)
+	old.models[0].success, old.models[0].request, old.models[0].compute = 10, 90_000, 90_000
+	s.send(t, old)
+	body := overview(t, s, up)
+	contains(t, body, `<div class="figure-value">–</div><div>An older engine does not report it</div>`)
+	contains(t, row(t, body, "engine-a"), "95% within 15 ms")
+	lacks(t, row(t, body, "engine-old"), "95%")
+	one := enginePage(t, s, "engine-old", "")
+	contains(t, one, "This engine does not report it")
+	if got := row(t, one, "surface"); got != "surface v3 Ready 1.0 0% 0 – – 9.0 ms" {
+		t.Fatalf("row of the older engine %q", got)
+	}
+}
+
+// TestUpgradeWithTheSameIDKeepsTheSpread replaces an idle older engine by one that sends the spread. No counter goes down.
+func TestUpgradeWithTheSameIDKeepsTheSpread(t *testing.T) {
+	s := newStore()
+	s.send(t, engine{id: "engine-a", models: []model{{name: "surface", version: "3"}}})
+	s.after(10 * time.Second)
+	eng := engine{id: "engine-a", bounds: []float64{0.01, 0.02}, models: []model{{name: "surface", version: "3", success: 5, buckets: []uint64{5, 5, 5}}}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[0].success, eng.models[0].buckets = 105, []uint64{105, 105, 105}
+	s.send(t, eng)
+	contains(t, overview(t, s, up), `<div>95% finish within</div><div class="figure-value">9.5<`)
 }
 
 func TestOneSnapshotHasNoFigures(t *testing.T) {
