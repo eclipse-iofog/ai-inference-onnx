@@ -9,10 +9,9 @@ import (
 )
 
 const (
-	loadingSentence   = "model is loading"
 	queueFullSentence = "request queue for this model is full"
 	libPath           = "/opt/onnxruntime/lib/libonnxruntime.so.1.31.0"
-	loadingWait       = 45 * time.Second
+	reloadWait        = 45 * time.Second
 )
 
 func main() {
@@ -88,7 +87,7 @@ func run() error {
 	ctr.remove()
 
 	// The refused dial still has a model that can serve.
-	if err := model.replace(model.onnx); err != nil {
+	if err := model.restore(); err != nil {
 		return err
 	}
 	if err := checkRefusedNATS(image, model.root, nats.credsPath); err != nil {
