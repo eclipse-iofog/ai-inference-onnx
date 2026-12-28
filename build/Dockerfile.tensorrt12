@@ -21,7 +21,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
          arm64) go_sum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;; \
          *) echo "no Go archive for ${TARGETARCH}" >&2; exit 1 ;; \
        esac \
-    && curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go1.27.5.linux-${TARGETARCH}.tar.gz" \
+    && curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tgz "https://go.dev/dl/go1.27.5.linux-${TARGETARCH}.tar.gz" \
     && echo "${go_sum}  /tmp/go.tgz" | sha256sum -c - \
     && rm -rf /usr/local/go \
     && tar -C /usr/local -xzf /tmp/go.tgz \
@@ -114,7 +114,7 @@ RUN microdnf install -y --setopt=install_weak_deps=0 ca-certificates tar gzip fi
     && microdnf clean all
 RUN TENSORRT_VERSION="$TENSORRT_VERSION" TENSORRT_URL="$TENSORRT_URL" TENSORRT_SHA256="$TENSORRT_SHA256" bash <<'ENDSCRIPT'
 set -euo pipefail
-curl -fsSL -o /tmp/tensorrt.tar.gz "$TENSORRT_URL"
+curl -fsSL --retry 5 --retry-all-errors -o /tmp/tensorrt.tar.gz "$TENSORRT_URL"
 echo "${TENSORRT_SHA256}  /tmp/tensorrt.tar.gz" | sha256sum -c -
 mkdir -p /tmp/tensorrt-src /out/lib /out/licenses
 # doc/ holds Acknowledgements.txt and README.txt. tar exits if a listed name is absent.
