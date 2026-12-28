@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Time limits:** A request body must arrive within 10 seconds plus 1 second for each 64 KiB, and a REST body may not pause for longer than 10 seconds. A slow REST body is 408. A gRPC caller has 40 seconds plus 1 second for each 64 KiB to read a reply, and then loses its connection. An idle REST or gRPC connection closes after 120 seconds. After a stop signal, open gRPC calls have 5 seconds to finish.
 - **Dashboard:** A new Overview page lists the engines and models that need attention, with the reason, and shows the request rate, the failures, and the time per request of all engines together. The lists of engines and models have a search and a filter.
 - **Metrics:** Histograms show how the request time, the queue time, the run time, and the batch size are spread, per model version. New gauges are the load time of each model version, the queue capacity, and the reserved request bytes with their limit. The existing series do not change.
+- **Docs:** A new guide, Make a model faster, shows how to quantize a model to INT8, check its answers, and choose threads and batches.
 
 ### Changed
 

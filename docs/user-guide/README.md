@@ -1,6 +1,6 @@
 ---
 title: User guide
-description: Sixteen pages, read in order, that take you from the first container run to a model served on REST, gRPC and NATS under Edgelet.
+description: Seventeen pages, read in order, that take you from the first container run to a model served on REST, gRPC and NATS under Edgelet.
 audience: operator
 ---
 
@@ -25,6 +25,7 @@ Read these pages in order. The committed `add` model is the first model you call
 | 13 | [Bind a model from Edgelet](edgelet-bind.md) | Deploy the engine and the dashboard as one application |
 | 14 | [Call infer on NATS](infer-nats.md) | Publish an inline request, then a rendezvous upload |
 | 15 | [Read the dashboard](dashboard.md) | See what needs attention, then rate, failures, and time per request |
-| 16 | [Operate the engine](operate.md) | Trace a model that stays `UNAVAILABLE` from the log to the index |
+| 16 | [Make a model faster](faster-models.md) | Quantize a model to INT8, check it, and set its threads |
+| 17 | [Operate the engine](operate.md) | Trace a model that stays `UNAVAILABLE` from the log to the index |
 
 The lookup pages start at [Engine configuration reference](../reference/configuration.md).
