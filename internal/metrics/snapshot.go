@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	dto "github.com/prometheus/client_model/go"
 )
@@ -27,6 +28,8 @@ type ModelState struct {
 	Reason string
 	// ReloadFailures counts the changes of the model that could not be loaded while the old model kept serving.
 	ReloadFailures uint64
+	// LoadTime is how long the open session took to load. Zero means no session is open.
+	LoadTime time.Duration
 }
 
 // SnapshotMeta is the process identity and the answers copied into one snapshot.
@@ -59,7 +62,7 @@ func Subject(serverID string) string {
 }
 
 // Observe records the model list.
-// A version that remains keeps its counters. A version that is gone is removed.
+// A version that remains keeps its counters. A version that is gone is removed, and so are the series that its last run adds after that.
 // Ready is 1. Loading and unavailable are 0.
 func (r *Registry) Observe(models []ModelState) {
 	if r == nil {
@@ -73,6 +76,9 @@ func (r *Registry) Observe(models []ModelState) {
 		key := versionKey{model: item.Model, version: item.Version}
 		next[key] = item
 		r.SetState(item.Model, item.Version, item.State)
+		if item.LoadTime > 0 {
+			r.loadTime.WithLabelValues(item.Model, item.Version).Set(item.LoadTime.Seconds())
+		}
 		// Older lists may arrive late, so a lower total changes nothing.
 		total := max(reloads[item.Model], r.reloads[item.Model], item.ReloadFailures)
 		reloads[item.Model] = total
@@ -87,7 +93,13 @@ func (r *Registry) Observe(models []ModelState) {
 	}
 	r.reloads = reloads
 	for key := range r.known {
+		if _, ok := next[key]; !ok {
+			r.gone[key] = struct{}{}
+		}
+	}
+	for key := range r.gone {
 		if _, ok := next[key]; ok {
+			delete(r.gone, key)
 			continue
 		}
 		r.Remove(key.model, key.version)

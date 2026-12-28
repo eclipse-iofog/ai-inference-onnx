@@ -10,7 +10,7 @@ audience: operator
 
 The published prefix is `inference_`. It is not `nv_inference_`.
 
-Prometheus labels are `model`, `version`, and `reason`. `reason` is only on `inference_request_failure`. `inference_model_reload_failure` has only `model`. The server id is not a label. A scrape distinguishes targets with `instance`.
+Prometheus labels are `model`, `version`, and `reason`. The histograms also have `le`. `reason` is only on `inference_request_failure`. `inference_model_reload_failure` has only `model`. The server id is not a label. A scrape distinguishes targets with `instance`.
 
 ## Names
 
@@ -22,14 +22,46 @@ One success is one request that returned a result. A batch counts as one request
 | `inference_request_failure` | counter | Failures, labeled with `reason` |
 | `inference_count` | counter | Sum of batch sizes |
 | `inference_exec_count` | counter | Batches actually executed |
-| `inference_pending_request_count` | gauge | Requests waiting on the one in-flight batch |
+| `inference_pending_request_count` | gauge | Requests waiting to run |
 | `inference_request_duration_us` | counter | Cumulative end-to-end time, in microseconds |
 | `inference_queue_duration_us` | counter | Cumulative time waiting to run, in microseconds |
 | `inference_compute_infer_duration_us` | counter | Cumulative ONNX Runtime run time, in microseconds |
 | `inference_model_ready` | gauge | `1` when that version is `READY`, otherwise `0` |
 | `inference_model_reload_failure` | counter | New model files that could not load while the old model kept serving. It is not in the snapshot |
+| `inference_request_seconds` | histogram | Time from entering the queue to the end of the run, for requests that returned a result |
+| `inference_queue_seconds` | histogram | Time waiting to run, for the same requests |
+| `inference_run_seconds` | histogram | ONNX Runtime run time of each executed batch, also of a failed one |
+| `inference_batch_size` | histogram | Rows in each executed batch that returned a result. A request to a model that does not batch counts as 1 |
+| `inference_model_load_seconds` | gauge | Time that the last successful load of that version took, with the warm-up run if there was one |
+| `inference_queue_capacity` | gauge | Requests that may wait for each model version. It has no labels |
+| `inference_inflight_bytes` | gauge | Request bytes that are reserved for REST, gRPC, and NATS now. It has no labels |
+| `inference_inflight_bytes_limit` | gauge | `maxInflightBytes`. It has no labels |
 
-The three duration series are counters of microseconds. They are not histograms and not summaries.
+The series that end in `_us` are counters of microseconds. The histograms that end in `_seconds` count seconds. No histogram is in the snapshot. Each model version that serves has about 75 series.
+
+The time to read a request body, to decode it, and to send the reply is in no series.
+
+### Queries
+
+The time within which 95% of the requests of each model finish:
+
+```promql
+histogram_quantile(0.95, sum by (model, version, le) (rate(inference_request_seconds_bucket[5m])))
+```
+
+How full the queue of each model version is. 1 is full. It can be higher for a moment after a reload, while the old queue runs empty:
+
+```promql
+inference_pending_request_count / on (job, instance) group_left () inference_queue_capacity
+```
+
+How much of the room for request bytes is reserved, from 0 to 1. A gRPC call reserves `maxPayloadBytes` until its message has arrived, and JSON text counts twice. What happens to a request that does not fit is in [Configuration](configuration.md#request-limits):
+
+```promql
+inference_inflight_bytes / inference_inflight_bytes_limit
+```
+
+### Failure reasons
 
 `reason` is one of four labels:
 

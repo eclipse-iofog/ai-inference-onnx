@@ -216,6 +216,7 @@ func modelStatesFrom(models []session.CatalogModel) []metrics.ModelState {
 				State:          metrics.State(model.State),
 				Reason:         model.Reason,
 				ReloadFailures: model.ReloadFailures,
+				LoadTime:       version.LoadTime,
 			})
 		}
 	}
