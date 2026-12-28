@@ -128,8 +128,9 @@ func (r *Repository) apply(cfg Config, discovered discover.Model) {
 	item := r.models[discovered.Name]
 	if item == nil {
 		r.mu.Unlock()
-		r.loadOne(cfg, discovered)
-		return
+		r.list(cfg, discovered)
+		r.mu.Lock()
+		item = r.models[discovered.Name]
 	}
 	if item.haveID && item.id.same(id) {
 		r.mu.Unlock()
@@ -145,6 +146,7 @@ func (r *Repository) reload(cfg Config, item *loadedModel, discovered discover.M
 	r.mu.Lock()
 	item.state = Loading
 	item.reason = reasonLoading
+	item.detail = ""
 	item.selected = selectedNames(discovered)
 	old := slices.Clone(item.versions)
 	r.mu.Unlock()
@@ -197,7 +199,8 @@ func (r *Repository) reload(cfg Config, item *loadedModel, discovered discover.M
 	if err != nil {
 		item.versions = nil
 		item.state = Unavailable
-		item.reason = err.Error()
+		item.reason = callerReason(cfg, err)
+		item.detail = err.Error()
 		r.mu.Unlock()
 		r.note(item.name, Unavailable)
 		return

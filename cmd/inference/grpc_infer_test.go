@@ -43,7 +43,12 @@ func TestGRPCInferAddModel(t *testing.T) {
 		InterOpThreads:  1,
 		LogLevel:        "error",
 	}
-	rt := startModels(cfg, newLogger(io.Discard, "error"), nil)
+	rt := listModels(cfg, newLogger(io.Discard, "error"), nil)
+	if rt.ready() {
+		t.Fatal("ready before a model was loaded")
+	}
+	rt.load()
+	<-rt.loaded
 	t.Cleanup(func() {
 		if rt.watcher != nil {
 			_ = rt.watcher.Close()

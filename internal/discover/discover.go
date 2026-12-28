@@ -119,6 +119,11 @@ func Resolve(root string) ([]Model, error) {
 	return models, nil
 }
 
+// ResolveModel resolves the directory of one model again. name comes from Resolve.
+func ResolveModel(root, name string) Model {
+	return resolveChild(filepath.Clean(root), name)
+}
+
 func resolveChild(root, name string) Model {
 	model := Model{Name: name}
 	if strings.ContainsAny(name, "*>") {

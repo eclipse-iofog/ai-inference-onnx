@@ -106,6 +106,8 @@ type CatalogModel struct {
 	State State
 	// Reason is empty when State is ready.
 	Reason string
+	// Detail is the full load error when Reason leaves file paths out. It is for the log and not for callers.
+	Detail string
 	// QueueDelayMicroseconds is the queue delay from the model file when the file sets one.
 	QueueDelayMicroseconds uint64
 	// QueueDelaySet reports whether the model file set a queue delay.

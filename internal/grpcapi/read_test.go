@@ -103,9 +103,9 @@ func TestModelMetadata(t *testing.T) {
 	assertModelStatus(t, client, "missing", "", codes.NotFound, `model "missing" was not found`)
 	assertModelStatus(t, client, "zeta", "", codes.Unavailable, "model is loading")
 	assertModelStatus(t, client, "zeta", "1", codes.Unavailable, "model is loading")
-	assertModelStatus(t, client, "alpha", "", codes.FailedPrecondition, "session could not be opened")
-	assertModelStatus(t, client, "alpha", "1", codes.FailedPrecondition, "session could not be opened")
-	assertModelStatus(t, client, "plain", "", codes.FailedPrecondition, "no ONNX model in directory")
+	assertModelStatus(t, client, "alpha", "", codes.Unavailable, "session could not be opened")
+	assertModelStatus(t, client, "alpha", "1", codes.Unavailable, "session could not be opened")
+	assertModelStatus(t, client, "plain", "", codes.Unavailable, "no ONNX model in directory")
 	assertModelStatus(t, client, "plain", "1", codes.NotFound, `version "1" was not found`)
 }
 
@@ -132,7 +132,7 @@ func TestModelReady(t *testing.T) {
 
 	assertReadyStatus(t, client, "zeta", "", codes.Unavailable, "model is loading")
 	assertReadyStatus(t, client, "zeta", "1", codes.Unavailable, "model is loading")
-	assertReadyStatus(t, client, "alpha", "", codes.FailedPrecondition, "session could not be opened")
+	assertReadyStatus(t, client, "alpha", "", codes.Unavailable, "session could not be opened")
 	assertReadyStatus(t, client, "missing", "", codes.NotFound, `model "missing" was not found`)
 	assertReadyStatus(t, client, "add", "2", codes.NotFound, `version "2" was not found`)
 	assertReadyStatus(t, client, "add", "latest", codes.NotFound, `version "latest" was not found`)

@@ -53,7 +53,7 @@ Config may select every version, the latest of N, or a specific list. The policy
 
 This directory has no ONNX file. `POST /v2/repository/index` lists it `UNAVAILABLE` with reason `no ONNX model in directory`. `GET /v2/models` does not list it. It does not clear server ready while another model is `READY`.
 
-Server ready means at least one ONNX model is `READY`. When the only model is `LOADING` or `UNAVAILABLE`, server ready is false. Server live means the process can answer.
+Server ready means at least one ONNX model is `READY`. When the only model is `LOADING` or `UNAVAILABLE`, server ready is false. Server live means the process can answer. The ports open before the models load, so live does not wait for a model.
 
 ## Which file is chosen
 

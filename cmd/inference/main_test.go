@@ -225,18 +225,18 @@ type listenPorts struct {
 	metrics int
 }
 
+// pickedPorts holds every port given to a test, so tests that run in parallel never share one.
+var pickedPorts sync.Map
+
 func pickPorts(t *testing.T) listenPorts {
 	t.Helper()
-	used := map[int]struct{}{}
 	next := func() int {
 		t.Helper()
 		for range 20 {
 			port := freePort(t)
-			if _, ok := used[port]; ok {
-				continue
+			if _, taken := pickedPorts.LoadOrStore(port, struct{}{}); !taken {
+				return port
 			}
-			used[port] = struct{}{}
-			return port
 		}
 		t.Fatal("could not reserve a port")
 		return 0

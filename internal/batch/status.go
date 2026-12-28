@@ -168,7 +168,7 @@ func Status(err error) Result {
 		case KindNotFound:
 			return rejected(http.StatusNotFound, codes.NotFound, e.Reason, errorKindNotFound)
 		case KindUnavailable:
-			return rejected(http.StatusBadRequest, codes.FailedPrecondition, e.Reason, errorKindUnavailable)
+			return rejected(http.StatusServiceUnavailable, codes.Unavailable, e.Reason, errorKindUnavailable)
 		case KindQueueTimeout:
 			return rejected(http.StatusGatewayTimeout, codes.DeadlineExceeded, e.Reason, errorKindQueueTimeout)
 		case KindUnimplemented:

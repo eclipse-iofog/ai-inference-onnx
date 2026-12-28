@@ -137,7 +137,7 @@ func TestInferQueueFullLoadingAndUnavailable(t *testing.T) {
 		ModelVersion: "1",
 		Inputs:       boxRequest(0).Inputs,
 	})
-	assertStatus(t, err, codes.FailedPrecondition, unavailableReason)
+	assertStatus(t, err, codes.Unavailable, unavailableReason)
 
 	slot.release()
 	if err := waitCall(t, holder); err != nil {

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Unavailable models:** A call to a model that is `UNAVAILABLE` is now 503 on REST and NATS and `UNAVAILABLE` on gRPC. It was 400 and `FAILED_PRECONDITION`. A client that told the two states apart by the status must read the error text: `model is loading`, or the load reason. The reason that callers see names a file without its directory. The log has the full path.
+- **Start:** The ports open before the models load. Live answers at once, ready is 200 when the first model can serve, and a call to a model that is still loading is 503. Files that change during that load are picked up right after it. A stop signal ends the process within seconds, also while a model is loading or reloading.
 - **gRPC:** A call without a valid credential is refused when its headers arrive, so the `auth` log line of that call no longer names the model. One connection may have 100 calls open. A message whose decoded size is more than twice `MAX_PAYLOAD_BYTES` is `INVALID_ARGUMENT`.
 - **JSON:** A JSON body is decoded without copying its inputs first. A `parameters` object larger than 64 KiB is 400.
 - **REST:** An infer reply has a `Content-Length`. A repository index body larger than 64 KiB is 400.
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Tests:** Two NATS listener tests sent a request before the listener had subscribed and could fail on a slow machine.
+- **Tests:** Two tests that start the engine at the same time could pick the same port.
 - `make vulncheck` and `make security-code` now install the pinned govulncheck (v1.11.0) and gosec (v2.30.0) on every run, so both are always built with the Go in use. A copy left over from an older Go could not load Go 1.27 packages. `make lint` reinstalls golangci-lint when the binary is not v2.16.0.
 
 ## [v0.1.1]

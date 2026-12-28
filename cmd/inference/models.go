@@ -26,9 +26,14 @@ var (
 
 // modelRuntime is the set of models loaded for this process.
 type modelRuntime struct {
-	repo       *session.Repository
-	watcher    *session.Watcher
-	started    bool
+	repo    *session.Repository
+	watcher *session.Watcher
+	started bool
+	logger  *slog.Logger
+	cfg     config.Config
+	// stopLoad and loaded are set by load. loaded is closed when the first load of the models has ended.
+	stopLoad   context.CancelFunc
+	loaded     chan struct{}
 	providers  []ort.Provider
 	ortVersion string
 	queues     inferQueues
@@ -37,18 +42,21 @@ type modelRuntime struct {
 	notes chan<- []metrics.ModelState
 }
 
-// startModels loads the shared library, opens one session per ready model version,
-// and watches the model and knowledge directories.
+// loadStopTimeout is how long a stop waits for a model that is being opened, at the start or in a reload.
+// The runtime cannot interrupt it.
+const loadStopTimeout = 2 * time.Second
+
+// listModels loads the shared library and lists the models. It opens no session: load does.
 // Thread counts come from server settings. Each session uses the provider chain the loaded library supports.
 // A library that cannot be loaded, or a models directory that cannot be read, leaves the set empty.
 // The process still answers, and ready stays false until a model can serve.
-// notes receives a copy of the model list after the load and after each later state change.
-func startModels(cfg config.Config, logger *slog.Logger, notes chan<- []metrics.ModelState) *modelRuntime {
+// notes receives a copy of the model list now and after each later state change.
+func listModels(cfg config.Config, logger *slog.Logger, notes chan<- []metrics.ModelState) *modelRuntime {
 	if err := ort.Init(); err != nil {
 		logger.Error("runtime", "error", err)
 		return &modelRuntime{}
 	}
-	running := &modelRuntime{started: true}
+	running := &modelRuntime{started: true, logger: logger, cfg: cfg}
 	version, err := ort.GetVersion()
 	if err != nil {
 		logger.Warn("runtime", "error", err)
@@ -81,13 +89,59 @@ func startModels(cfg config.Config, logger *slog.Logger, notes chan<- []metrics.
 	running.queues.settings = running.batchSettings
 	running.forwardEnable(notes)
 	running.emit(notes)
-	watcher, err := watchRepository(cfg, repo, running.providers)
-	if err != nil {
-		logger.Error("watch", "error", err)
-		return running
-	}
-	running.watcher = watcher
 	return running
+}
+
+// load watches the model and knowledge directories and opens one session per listed model version in the background.
+// The watch starts first, so a file that changes during the load is loaded again afterward. load is called once.
+func (m *modelRuntime) load() {
+	if m == nil || m.repo == nil {
+		return
+	}
+	watcher, err := watchRepository(m.cfg, m.repo, m.providers)
+	if err != nil {
+		m.logger.Error("watch", "error", err)
+	} else {
+		m.watcher = watcher
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.stopLoad = cancel
+	m.loaded = make(chan struct{})
+	go func() {
+		defer close(m.loaded)
+		var err error
+		if m.watcher != nil {
+			err = m.watcher.Scan()
+		} else {
+			err = m.repo.Sync(ctx, sessionConfig(m.cfg, m.providers))
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			m.logger.Error("models", "error", err)
+		}
+	}()
+}
+
+// endLoad stops the first load and the watcher. The boolean is false when a model is still being opened after loadStopTimeout.
+func (m *modelRuntime) endLoad() (bool, error) {
+	if m.stopLoad == nil {
+		return true, nil
+	}
+	m.stopLoad()
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		if m.watcher != nil {
+			err = m.watcher.Close()
+		}
+		<-m.loaded
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return true, err
+	case <-time.After(loadStopTimeout):
+		return false, nil
+	}
 }
 
 func openRepository(cfg config.Config, logger *slog.Logger, running *modelRuntime) (*session.Repository, *session.Pool, error) {
@@ -100,7 +154,7 @@ func openRepository(cfg config.Config, logger *slog.Logger, running *modelRuntim
 		logModelState(logger, name, state, models)
 		running.forward(models)
 	}
-	repo, err := session.Load(sessCfg, pool)
+	repo, err := session.List(sessCfg, pool)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -424,15 +478,18 @@ func (m *modelRuntime) ready() bool {
 	return httpapi.AnyReady(states...)
 }
 
-// shutdown stops directory watches, lets an in-flight run finish, closes sessions, and then releases the runtime.
+// shutdown stops loading and directory watches, lets an in-flight run finish, closes sessions, and then releases the runtime.
+// When a model is still being opened after loadStopTimeout, nothing is closed and the process exit frees it.
 func (m *modelRuntime) shutdown() error {
 	if m == nil {
 		return nil
 	}
-	var errs []error
-	if m.watcher != nil {
-		errs = append(errs, m.watcher.Close())
+	ended, err := m.endLoad()
+	if !ended {
+		m.logger.Info("stopping while a model is loading")
+		return nil
 	}
+	errs := []error{err}
 	if m.repo != nil {
 		errs = append(errs, m.repo.Close())
 	}

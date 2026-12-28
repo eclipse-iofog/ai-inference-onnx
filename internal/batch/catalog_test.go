@@ -158,9 +158,9 @@ func TestSelect(t *testing.T) {
 	assertSelect(t, directories, "zeta", "", KindLoading, http.StatusServiceUnavailable, "model is loading")
 	assertSelect(t, directories, "zeta", "1", KindLoading, http.StatusServiceUnavailable, "model is loading")
 	assertSelect(t, directories, "zeta", "2", KindNotFound, http.StatusNotFound, `version "2" was not found`)
-	assertSelect(t, directories, "alpha", "", KindUnavailable, http.StatusBadRequest, "session could not be opened")
-	assertSelect(t, directories, "alpha", "1", KindUnavailable, http.StatusBadRequest, "session could not be opened")
-	assertSelect(t, directories, "plain", "", KindUnavailable, http.StatusBadRequest, "no ONNX model in directory")
+	assertSelect(t, directories, "alpha", "", KindUnavailable, http.StatusServiceUnavailable, "session could not be opened")
+	assertSelect(t, directories, "alpha", "1", KindUnavailable, http.StatusServiceUnavailable, "session could not be opened")
+	assertSelect(t, directories, "plain", "", KindUnavailable, http.StatusServiceUnavailable, "no ONNX model in directory")
 	assertSelect(t, directories, "plain", "1", KindNotFound, http.StatusNotFound, `version "1" was not found`)
 }
 

@@ -54,7 +54,7 @@ Omit `modelVersion` and the server chooses the served version. For this flat mod
 
 `raw_input_contents` carries each input as little-endian bytes, in input order, instead of `contents`. `FP16` and `BF16` travel that way only. A JSON number for either type is rejected. `int64Contents` carries the full integer. REST JSON accepts `INT64` only within ±2^53. The datatype table is in [Tensors](tensors.md).
 
-`sequence_id`, `sequence_start`, and `sequence_end` are `INVALID_ARGUMENT`, the same rejection as on REST. A timeout that elapses while the request is still waiting is `DEADLINE_EXCEEDED`. A model that is `LOADING`, a full queue, or a call that does not fit in `maxInflightBytes` is `UNAVAILABLE`. A message that arrives too slowly is `DEADLINE_EXCEEDED`. The limits are in [Configuration](configuration.md#request-limits). An unknown model or version is `NOT_FOUND`. A model that is `UNAVAILABLE` is `FAILED_PRECONDITION`.
+`sequence_id`, `sequence_start`, and `sequence_end` are `INVALID_ARGUMENT`, the same rejection as on REST. A timeout that elapses while the request is still waiting is `DEADLINE_EXCEEDED`. A model that is `LOADING` or `UNAVAILABLE`, a full queue, or a call that does not fit in `maxInflightBytes` is `UNAVAILABLE`. A message that arrives too slowly is `DEADLINE_EXCEEDED`. The limits are in [Configuration](configuration.md#request-limits). An unknown model or version is `NOT_FOUND`.
 
 ## Unload
 

@@ -74,7 +74,7 @@ func TestInlineInferRefusals(t *testing.T) {
 		{name: "unknown model", subject: "inference.v2.models.missing.infer", body: addJSONBody("x"), status: 404},
 		{name: "above the payload limit", subject: "inference.v2.models.add.infer", body: oversized, status: 400, text: payloadTooLarge},
 		{name: "loading", subject: "inference.v2.models.loading.infer", body: addJSONBody("x"), status: 503, text: "model is loading"},
-		{name: "unavailable", subject: "inference.v2.models.broken.infer", body: addJSONBody("x"), status: 400, text: "model file could not be opened"},
+		{name: "unavailable", subject: "inference.v2.models.broken.infer", body: addJSONBody("x"), status: 503, text: "model file could not be opened"},
 		{name: "object store", subject: "inference.v2.models.add.infer", header: nats.Header{HeaderTransfer: []string{"object-store"}}, body: addJSONBody("x"), status: 400, text: `Inference-Transfer "object-store" is not supported`},
 		{name: "rendezvous without a suffix length", subject: "inference.v2.models.add.infer", header: nats.Header{HeaderTransfer: []string{"rendezvous"}}, body: addJSONBody("x"), status: 400, text: suffixLengthInvalid},
 		{name: "two transfers", subject: "inference.v2.models.add.infer", header: nats.Header{HeaderTransfer: []string{"a", "b"}}, body: addJSONBody("x"), status: 400, text: transferRepeated},

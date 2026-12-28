@@ -3,8 +3,12 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/discover"
@@ -57,6 +61,7 @@ type loadedModel struct {
 	name          string
 	state         State
 	reason        string
+	detail        string
 	queueDelay    uint64
 	queueDelaySet bool
 	versions      []*versionSession
@@ -86,6 +91,20 @@ type versionSession struct {
 // A directory that cannot be served is recorded as unavailable and has no session.
 // Thread counts and the provider chain come from cfg. The loader passes the chain through unchanged.
 func Load(cfg Config, pool *Pool) (*Repository, error) {
+	repo, err := List(cfg, pool)
+	if err != nil {
+		return nil, err
+	}
+	if err = repo.Sync(context.Background(), cfg); err != nil {
+		return nil, err
+	}
+	return repo, nil
+}
+
+// List resolves every model directory and opens no session.
+// A directory that can be loaded is recorded as loading, and any other as unavailable.
+// Sync, or the scan of a Watcher, opens the sessions.
+func List(cfg Config, pool *Pool) (*Repository, error) {
 	if pool == nil {
 		return nil, errors.New("buffer pool is required")
 	}
@@ -96,9 +115,34 @@ func Load(cfg Config, pool *Pool) (*Repository, error) {
 	repo := &Repository{pool: pool}
 	repo.OnState(cfg.OnState)
 	for _, model := range discovered {
-		repo.loadOne(cfg, model)
+		repo.list(cfg, model)
 	}
 	return repo, nil
+}
+
+// Sync loads every model whose files changed, one after another, and drops the models that are gone.
+// When ctx is canceled, the model being opened is finished and the others stay as they are.
+// Only one Sync or Watcher may load models at a time.
+func (r *Repository) Sync(ctx context.Context, cfg Config) error {
+	discovered, err := discover.Resolve(cfg.ModelsRoot)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(discovered))
+	for _, model := range discovered {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		seen[model.Name] = struct{}{}
+		// The models before this one may have taken long to load, so its files are read again.
+		r.apply(cfg, discover.ResolveModel(cfg.ModelsRoot, model.Name))
+	}
+	for _, name := range r.modelNames() {
+		if _, ok := seen[name]; !ok {
+			r.remove(name)
+		}
+	}
+	return nil
 }
 
 // OnState registers fn to run after a model state is stored.
@@ -135,7 +179,8 @@ func (r *Repository) storedState() (StateFunc, []CatalogModel) {
 	return r.onState, r.catalogLocked()
 }
 
-func (r *Repository) loadOne(cfg Config, discovered discover.Model) {
+// list records one directory. A directory that can be loaded is loading and has no identity yet, so apply loads it.
+func (r *Repository) list(cfg Config, discovered discover.Model) {
 	id := identify(cfg, discovered)
 	if !id.loadable {
 		item := unavailableModel(discovered.Name, id.reason)
@@ -146,33 +191,28 @@ func (r *Repository) loadOne(cfg Config, discovered discover.Model) {
 		r.note(discovered.Name, Unavailable)
 		return
 	}
-	item := &loadedModel{
+	r.add(&loadedModel{
 		name:          discovered.Name,
 		state:         Loading,
 		reason:        reasonLoading,
 		queueDelay:    queueDelayOf(discovered.MaxQueueDelayMicroseconds),
 		queueDelaySet: discovered.MaxQueueDelayMicroseconds != nil,
 		selected:      selectedNames(discovered),
+	})
+}
+
+// directoryPart is the directory of an absolute path inside an error text.
+// A quoted path may contain spaces.
+var directoryPart = regexp.MustCompile(`(")/[^"]*/|(')/[^']*/|(^|[\s(\[=])/(?:[^\s"'/:]+/)+`)
+
+// callerReason is the text of a load error without the directories of this node.
+func callerReason(cfg Config, err error) string {
+	root := filepath.Clean(cfg.ModelsRoot)
+	text := strings.ReplaceAll(err.Error(), root+"/", "")
+	if target, linkErr := filepath.EvalSymlinks(root); linkErr == nil {
+		text = strings.ReplaceAll(text, target+"/", "")
 	}
-	r.add(item)
-	r.note(discovered.Name, Loading)
-	callWhileLoading(r)
-	opened, err := r.openVersions(cfg, item, discovered)
-	if err != nil {
-		r.fail(item, err.Error(), id)
-		r.note(discovered.Name, Unavailable)
-		return
-	}
-	r.mu.Lock()
-	item.versions = opened
-	item.state = Ready
-	item.reason = ""
-	item.epoch = 1
-	item.opens = uint64(len(opened))
-	item.id = id
-	item.haveID = true
-	r.mu.Unlock()
-	r.note(discovered.Name, Ready)
+	return directoryPart.ReplaceAllString(text, "$1$2$3")
 }
 
 func unavailableModel(name, reason string) *loadedModel {
@@ -187,16 +227,6 @@ func (r *Repository) add(item *loadedModel) {
 	}
 	r.models[item.name] = item
 	r.order = append(r.order, item.name)
-}
-
-func (r *Repository) fail(item *loadedModel, reason string, id modelID) {
-	r.mu.Lock()
-	item.versions = nil
-	item.state = Unavailable
-	item.reason = reason
-	item.id = id
-	item.haveID = true
-	r.mu.Unlock()
 }
 
 func (r *Repository) openVersions(cfg Config, item *loadedModel, discovered discover.Model) ([]*versionSession, error) {

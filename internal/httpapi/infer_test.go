@@ -100,7 +100,7 @@ func TestInferQueueFullLoadingAndUnavailable(t *testing.T) {
 	loading := postInfer(t, srv, "/v2/models/zeta/infer", []byte(boxJSON(0)), nil)
 	assertErrorText(t, loading, http.StatusServiceUnavailable, loadingReason)
 	unavailable := postInfer(t, srv, "/v2/models/alpha/versions/1/infer", []byte(boxJSON(0)), nil)
-	assertErrorText(t, unavailable, http.StatusBadRequest, unavailableReason)
+	assertErrorText(t, unavailable, http.StatusServiceUnavailable, unavailableReason)
 
 	slot.release()
 	waitRec(t, holder)

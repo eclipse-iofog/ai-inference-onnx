@@ -45,7 +45,7 @@ nats req inference.v2.models.add.infer \
 
 `nats req` prints the first reply. That message has header `Inference-Status: 200`, `Content-Type: application/json`, and the REST response, including `model_version` `"1"`. Every reply is a short stream, including health and metadata. One empty message with no headers ends the stream, and it is the only empty message.
 
-`Inference-Status` uses the HTTP numbers from [Call infer on REST](infer-rest.md). 401 and 403 are the token results on REST and gRPC. They do not apply here. A body the model cannot run, including `sequence_id` or a model that is `UNAVAILABLE`, is 400. An unknown model or version is 404. A model that is `LOADING`, or a full queue, is 503.
+`Inference-Status` uses the HTTP numbers from [Call infer on REST](infer-rest.md). 401 and 403 are the token results on REST and gRPC. They do not apply here. A body the model cannot run, including `sequence_id`, is 400. An unknown model or version is 404. A model that is `LOADING` or `UNAVAILABLE`, or a full queue, is 503.
 
 ## Rendezvous, when the body does not fit
 

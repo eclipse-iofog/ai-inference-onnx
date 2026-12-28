@@ -506,7 +506,7 @@ func TestStatusTable(t *testing.T) {
 		{"success", nil, http.StatusOK, codes.OK, "", ""},
 		{"loading", Loading(loadingReason), http.StatusServiceUnavailable, codes.Unavailable, loadingReason, errorKindLoading},
 		{"not found", NotFound(`model "x" was not found`), http.StatusNotFound, codes.NotFound, `model "x" was not found`, errorKindNotFound},
-		{"unavailable", Unavailable(unavailableReason), http.StatusBadRequest, codes.FailedPrecondition, unavailableReason, errorKindUnavailable},
+		{"unavailable", Unavailable(unavailableReason), http.StatusServiceUnavailable, codes.Unavailable, unavailableReason, errorKindUnavailable},
 		{"queue full", ErrQueueFull, http.StatusServiceUnavailable, codes.Unavailable, queueFullText, errorKindQueueFull},
 		{"queue timeout", ErrQueueTimeout, http.StatusGatewayTimeout, codes.DeadlineExceeded, queueTimeoutText, errorKindQueueTimeout},
 		{"context deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, codes.DeadlineExceeded, deadlineText, errorKindDeadline},
@@ -558,7 +558,7 @@ func TestGateError(t *testing.T) {
 	if res := Status(GateError(http.StatusNotFound, "gone")); res.HTTP != http.StatusNotFound {
 		t.Fatalf("missing gate %+v", res)
 	}
-	if res := Status(GateError(0, "bad file")); res.HTTP != http.StatusBadRequest || res.GRPC != codes.FailedPrecondition || res.Message != "bad file" {
+	if res := Status(GateError(0, "bad file")); res.HTTP != http.StatusServiceUnavailable || res.GRPC != codes.Unavailable || res.Message != "bad file" {
 		t.Fatalf("unavailable gate %+v", res)
 	}
 }
