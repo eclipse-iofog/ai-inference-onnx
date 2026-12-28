@@ -91,12 +91,13 @@ FROM engine-${TARGETARCH} AS engine
 
 # arm64 TensorRT 10.15 needs GLIBCXX_3.4.30. UBI 9 libstdc++ stops at
 # GLIBCXX_3.4.29. GCC 12.3 libstdc++ provides 3.4.30 and needs glibc 2.34.
+# The package archive removes a version when it is replaced. The snapshot archive keeps it.
 FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9@sha256:66d1fdeeb28ccb47a769750494fddba2b23ddbca7dc3958f67ede3ff1d501b3d AS libstd-arm64
 
-ARG LIBSTDCXX_URL=https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libstdc++6_12.3.0-1ubuntu1~22.04.3_arm64.deb
-ARG LIBSTDCXX_SHA256=59d244119e6129c7e9c0897491c0e210e925d15881b2dedcf8965ceb4fbf1aa3
-ARG LIBSTDCXX_LICENSE_URL=https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/gcc-12-base_12.3.0-1ubuntu1~22.04.3_arm64.deb
-ARG LIBSTDCXX_LICENSE_SHA256=b2bc566681989941dd059d6391b01c41854857f26d83c53358287d620dfb0fd4
+ARG LIBSTDCXX_URL=https://snapshot.ubuntu.com/ubuntu/20261228T000000Z/pool/main/g/gcc-12/libstdc++6_12.3.0-1ubuntu1~22.04.5_arm64.deb
+ARG LIBSTDCXX_SHA256=411d9c59eff02773197a03e17966e9db0f257339d4a459e1a6cab0838277a3f8
+ARG LIBSTDCXX_LICENSE_URL=https://snapshot.ubuntu.com/ubuntu/20261228T000000Z/pool/main/g/gcc-12/gcc-12-base_12.3.0-1ubuntu1~22.04.5_arm64.deb
+ARG LIBSTDCXX_LICENSE_SHA256=b62d6be1745da92da6c7f553f4b839f0da71fa1cd5e30621772e690e30e154e9
 
 RUN microdnf install -y --setopt=install_weak_deps=0 ca-certificates bsdtar \
     && microdnf clean all

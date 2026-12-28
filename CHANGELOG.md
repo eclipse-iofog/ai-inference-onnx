@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0-rc.2]
+
+This version has the changes of v0.2.0-rc.1. No engine image was published for v0.2.0-rc.1.
+
+### Security
+
+- **TensorRT on CUDA 13, arm64:** The `libstdc++` in this image is 12.3.0-1ubuntu1~22.04.5, which fixes CVE-2026-95619 and CVE-2026-102010.
+
+### Fixed
+
+- **Images:** The build of the TensorRT images on CUDA 13 failed, because the package archive no longer has the `libstdc++` version that they named. They now take it from the Ubuntu snapshot archive, which keeps older versions.
+
 ## [v0.2.0-rc.1]
 
 ### Added
