@@ -77,7 +77,7 @@ Removing a named directory makes the model not ready. Editing a file inside the 
 
 ## Reload
 
-Replacing the chosen ONNX file, its `.onnx.data` sibling, or the `knowledge` name file loads that model again. The old model serves until the new one is open, and stays when the new files cannot load. A batch size or queue delay that changes in `config.pbtxt` applies without a load. With `modelReload: close-first`, the old model closes first and the model is `LOADING` until the new session is open.
+Replacing the chosen ONNX file, its `.onnx.data` sibling, or the `knowledge` name file loads that model again. The old model serves until the new one is open, and stays when the new files cannot load. A batch size, a queue delay, or a number of parallel runs that changes in `config.pbtxt` applies without a load. With `modelReload: close-first`, the old model closes first and the model is `LOADING` until the new session is open.
 
 The filesystem watch waits 100 ms after the last change for that model, then loads. Every 30 seconds the process compares identity: inode, size, and modification time. The bytes are not hashed. The presence of each named knowledge directory is part of identity. Rewriting the name file with the same names, while those directories stay, is the same model. The sequence is in [Read a reload](../user-guide/reload.md).
 

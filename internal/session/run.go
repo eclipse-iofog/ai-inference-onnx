@@ -14,7 +14,7 @@ import (
 )
 
 // Run executes one selected version.
-// It holds that version's execution slot until it returns, so a second call waits.
+// It holds one of that version's execution slots until it returns. When all are taken, the call waits.
 // A context that is already canceled returns the context error and does not call the runtime.
 // Output bytes are a copy in a pooled buffer. Input and output tensors are closed before Run returns.
 func (r *Repository) Run(ctx context.Context, name, version string, inputs []Input) ([]Output, error) {
@@ -53,8 +53,10 @@ func (r *Repository) RunRevision(ctx context.Context, name, version string, revi
 var errSessionClosed = errors.New("model session is closed")
 
 func (v *versionSession) execute(ctx context.Context, pool *Pool, inputs []Input) ([]Output, error) {
-	v.slot.Lock()
-	defer v.slot.Unlock()
+	v.limit.acquire()
+	defer v.limit.release()
+	v.slot.RLock()
+	defer v.slot.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

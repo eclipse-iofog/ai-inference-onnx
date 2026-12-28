@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,14 @@ const (
 	VersionPolicySpecific = "specific"
 )
 
+const (
+	// maxParallelRuns and maxIntraOpThreads bound the values of one model file.
+	maxParallelRuns   = 1024
+	maxIntraOpThreads = 1024
+
+	threadCountParameter = "intra_op_thread_count"
+)
+
 // ModelFile is the subset of a Triton config.pbtxt this engine honors.
 type ModelFile struct {
 	// Available is false when the file makes the model unavailable.
@@ -34,6 +43,10 @@ type ModelFile struct {
 	VersionPolicy *VersionPolicy
 	// MaxQueueDelayMicroseconds is the per-model queue delay, including 0. Nil when the file omits it.
 	MaxQueueDelayMicroseconds *uint64
+	// ParallelRuns is the sum of the instance_group counts. Nil when the file has no instance_group.
+	ParallelRuns *int
+	// IntraOpThreads is the intra_op_thread_count parameter, including 0. Nil when the file omits it.
+	IntraOpThreads *int
 }
 
 // VersionPolicy selects which numeric versions of a model are used.
@@ -144,6 +157,21 @@ func interpretModelFile(directoryName string, fields []field) (ModelFile, error)
 		}
 	}
 
+	reason, err := out.readRuns(fields)
+	if err != nil {
+		return ModelFile{}, err
+	}
+	if reason != "" {
+		reasons = append(reasons, reason)
+	}
+	reason, err = out.readThreads(fields)
+	if err != nil {
+		return ModelFile{}, err
+	}
+	if reason != "" {
+		reasons = append(reasons, reason)
+	}
+
 	unsupported, err := unsupportedFields(fields)
 	if err != nil {
 		return ModelFile{}, err
@@ -153,6 +181,93 @@ func interpretModelFile(directoryName string, fields []field) (ModelFile, error)
 	}
 	if len(reasons) > 0 {
 		return ModelFile{Available: false, Reason: strings.Join(reasons, "; ")}, nil
+	}
+	return out, nil
+}
+
+// readRuns adds the count of every instance_group. A group without a count, or with 0, counts as one.
+func (m *ModelFile) readRuns(fields []field) (string, error) {
+	groups, err := messages(findField(fields, "instance_group"))
+	if err != nil || len(groups) == 0 {
+		return "", err
+	}
+	total := int64(0)
+	for _, group := range groups {
+		count := int64(1)
+		if vals := findField(group, "count"); vals != nil {
+			if count, err = oneInt(vals, 32); err != nil {
+				return "", err
+			}
+			if count == 0 {
+				count = 1
+			}
+		}
+		total += count
+		if count < 0 || total > maxParallelRuns {
+			return fmt.Sprintf("instance_group count must be from 1 to %d", maxParallelRuns), nil
+		}
+	}
+	m.ParallelRuns = newInt(int(total))
+	return "", nil
+}
+
+// readThreads reads the intra_op_thread_count entry of the parameters map. Other parameters are unused.
+func (m *ModelFile) readThreads(fields []field) (string, error) {
+	entries, err := messages(findField(fields, "parameters"))
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		key := findField(entry, "key")
+		if key == nil {
+			continue
+		}
+		name, err := oneString(key)
+		if err != nil {
+			return "", err
+		}
+		if name != threadCountParameter {
+			continue
+		}
+		count, ok := parameterInt(findField(entry, "value"))
+		if !ok || count < 0 || count > maxIntraOpThreads {
+			return fmt.Sprintf("%s must be from 0 to %d", threadCountParameter, maxIntraOpThreads), nil
+		}
+		m.IntraOpThreads = newInt(int(count))
+	}
+	return "", nil
+}
+
+// parameterInt reads a parameter value that is a string_value or an int64_value.
+func parameterInt(vals []value) (int64, bool) {
+	msg, err := oneMessage(vals)
+	if err != nil {
+		return 0, false
+	}
+	if text, err := oneString(findField(msg, "string_value")); err == nil {
+		n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		return n, err == nil
+	}
+	n, err := oneInt(findField(msg, "int64_value"), 64)
+	return n, err == nil
+}
+
+// messages returns every message of a repeated field, written one by one or as a list.
+func messages(vals []value) ([][]field, error) {
+	var out [][]field
+	for _, item := range vals {
+		switch item.kind {
+		case kindMessage:
+			out = append(out, item.msg)
+		case kindList:
+			nested, err := messages(item.list)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, nested...)
+		default:
+			return nil, errBadText
+		}
 	}
 	return out, nil
 }

@@ -6,7 +6,7 @@ audience: operator
 
 # Read a reload
 
-The platform replaces files on disk. The engine does not accept a load or unload call. Replacing the chosen ONNX file, its `.onnx.data` sibling, or the `knowledge` name file schedules a load of that model. A changed `config.pbtxt` applies too. When it changes only the batch size or the queue delay, the new values apply without a load.
+The platform replaces files on disk. The engine does not accept a load or unload call. Replacing the chosen ONNX file, its `.onnx.data` sibling, or the `knowledge` name file schedules a load of that model. A changed `config.pbtxt` applies too. When it changes only the batch size, the queue delay, or the parallel runs, the new values apply without a load. A changed thread count opens the model again.
 
 ## What you observe
 
@@ -23,7 +23,7 @@ When the new file cannot load, the old model keeps serving. The state stays `REA
 Both models are in memory until the switch. On a small device, set `MODEL_RELOAD=close-first`. The engine then closes the old session before it opens the new one, and these steps apply:
 
 1. The model becomes `LOADING`. `GET /v2/models/<name>` and infer for that name return 503 with `model is loading`.
-2. The batch already inside the execution slot finishes on the old session. The old session closes.
+2. The batch already inside an execution slot finishes on the old session. The old session closes.
 3. The new file loads. `READY` returns when the session opens. A file that cannot load becomes `UNAVAILABLE`, and infer is 503 with the load reason.
 
 The same steps apply with every setting in these cases:
@@ -43,7 +43,7 @@ Two watches run together.
 
 The filesystem watch collapses changes for one model into one load. After the last change for that model, the process waits 100 ms, then loads. Changes that arrive while that load runs are loaded once more, after another quiet period.
 
-Every 30 seconds the process compares identity. Identity is the inode, the size, and the modification time of each selected ONNX file and of its `.onnx.data` sibling when that path is considered. The bytes are not hashed. A replaced file with a new inode or a new size or a new modification time is a new model. A rewrite that keeps all three is the same model, and the session stays open. The batch size and the queue delay in `config.pbtxt` are compared by value.
+Every 30 seconds the process compares identity. Identity is the inode, the size, and the modification time of each selected ONNX file and of its `.onnx.data` sibling when that path is considered. The bytes are not hashed. A replaced file with a new inode or a new size or a new modification time is a new model. A rewrite that keeps all three is the same model, and the session stays open. The batch size, the queue delay, the parallel runs, and the thread count in `config.pbtxt` are compared by value.
 
 The `knowledge` name file is part of identity. The presence of each named directory is part of identity. Rewriting the name file with the same names, while those directories stay, is the same model. Removing a named directory makes the model not ready. Editing a file inside the knowledge directory changes neither identity nor the session.
 

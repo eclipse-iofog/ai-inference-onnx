@@ -3,6 +3,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -18,6 +19,8 @@ func testReplace(t *testing.T) {
 	t.Run("broken file", testReplaceBroken)
 	t.Run("broken config", testReplaceBrokenConfig)
 	t.Run("settings", testReplaceSettings)
+	t.Run("parallel runs", testReplaceRuns)
+	t.Run("threads", testReplaceThreads)
 	t.Run("signature", testReplaceSignature)
 	t.Run("version", testReplaceVersion)
 	t.Run("data in place", testReplaceDataInPlace)
@@ -152,6 +155,60 @@ func testReplaceSettings(t *testing.T) {
 	if model.Versions[0].MaxBatchSize != 1 || repo.Catalog()[0].QueueDelaySet || repo.opens("add") != 2 {
 		t.Fatalf("%+v opens %d", model, repo.opens("add"))
 	}
+}
+
+func testReplaceRuns(t *testing.T) {
+	repo, onnx, scan := loadFirst(t)
+	if got := repo.Catalog()[0].Versions[0]; got.ParallelRuns != 1 || got.Threads != 1 {
+		t.Fatalf("%+v", got)
+	}
+	release, done := startHeld(t, repo, "add", float32Bytes(1, 1, 1, 1, 1, 1), float32Bytes(2, 2, 2, 2, 2, 2))
+	file := filepath.Join(filepath.Dir(onnx), "config.pbtxt")
+	writeFile(t, file, []byte("instance_group [ { count: 2 } ]"))
+	scan()
+	if got := repo.Catalog()[0].Versions[0]; got.ParallelRuns != 2 || repo.opens("add") != 1 {
+		t.Fatalf("%+v opens %d", got, repo.opens("add"))
+	}
+	// The first run is still active, and a second one can run next to it.
+	requireAdd(t, repo)
+	release()
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	assertThrees(t, got.out[0].Buffer.Data)
+	repo.Release(got.out[0])
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				out, err := repo.Run(context.Background(), "add", "", addInputs(float32Bytes(1, 1, 1, 1, 1, 1), float32Bytes(2, 2, 2, 2, 2, 2)))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if !bytes.Equal(out[0].Buffer.Data, float32Bytes(3, 3, 3, 3, 3, 3)) {
+					t.Error("a parallel run returned a wrong result")
+				}
+				repo.Release(out[0])
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func testReplaceThreads(t *testing.T) {
+	repo, onnx, scan := loadFirst(t)
+	file := filepath.Join(filepath.Dir(onnx), "config.pbtxt")
+	writeFile(t, file, []byte(`parameters { key: "intra_op_thread_count" value: { string_value: "2" } }`))
+	scan()
+	if got := repo.Catalog()[0].Versions[0]; got.Threads != 2 || repo.opens("add") != 2 || repo.openNow("add") != 1 {
+		t.Fatalf("%+v opens %d", got, repo.opens("add"))
+	}
+	requireAdd(t, repo)
 }
 
 func requireReplaced(t *testing.T, repo *Repository, version string, revision uint64) {

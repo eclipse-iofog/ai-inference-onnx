@@ -16,6 +16,11 @@ var (
 	errTensorClosed  = errors.New("read tensor: tensor is closed")
 )
 
+const (
+	spinDurationKey = "session.intra_op.spin_duration_us"
+	spinDurationUs  = "200"
+)
+
 // openSessions counts sessions this package still has open.
 // Shutdown refuses to run while the count is above zero.
 var (
@@ -102,6 +107,12 @@ func Open(modelPath string, intraOp, interOp int, providers []Provider) (session
 	}
 	if err = opts.SetInterOpNumThreads(interOp); err != nil {
 		return nil, fmt.Errorf("set inter-op threads: %w", err)
+	}
+	if intraOp != 1 {
+		// Waiting threads spin before they sleep. The runtime default spins longer and wastes the cores of other runs.
+		if err = opts.AddConfigEntry(spinDurationKey, spinDurationUs); err != nil {
+			return nil, fmt.Errorf("set thread spin time: %w", err)
+		}
 	}
 	for _, provider := range providers {
 		if err = opts.AppendExecutionProvider(provider.Name, provider.Options); err != nil {

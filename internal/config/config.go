@@ -89,6 +89,8 @@ type Config struct {
 	LogLevel string
 	// IntraOpThreads is the intra-op thread count.
 	IntraOpThreads int
+	// ParallelRuns is how many runs of one model version may be active at a time. Zero is automatic.
+	ParallelRuns int
 	// InterOpThreads is the inter-op thread count.
 	InterOpThreads int
 	// MaxPayloadBytes is the maximum request payload size.
@@ -140,6 +142,7 @@ type fileConfig struct {
 	InterOpThreads         *int    `yaml:"interOpThreads"`
 	MaxPayloadBytes        *int    `yaml:"maxPayloadBytes"`
 	MaxInflightBytes       *int    `yaml:"maxInflightBytes"`
+	ParallelRuns           *int    `yaml:"modelParallelRuns"`
 	QueueCapacity          *int    `yaml:"queueCapacity"`
 	ModelReload            *string `yaml:"modelReload"`
 	BatchDelayMicroseconds *int    `yaml:"batchDelayMicroseconds"`
@@ -240,6 +243,7 @@ func applyFile(cfg *Config) (string, bool, error) {
 	setTrimmed(&cfg.TLSCA, file.TLSCA)
 	setNonEmpty(&cfg.LogLevel, file.LogLevel)
 	setInt(&cfg.IntraOpThreads, file.IntraOpThreads)
+	setInt(&cfg.ParallelRuns, file.ParallelRuns)
 	setInt(&cfg.InterOpThreads, file.InterOpThreads)
 	setInt(&cfg.MaxPayloadBytes, file.MaxPayloadBytes)
 	setInt(&cfg.MaxInflightBytes, file.MaxInflightBytes)
@@ -296,6 +300,9 @@ func applyEnv(cfg *Config) error {
 	if err := applyIntEnv(&cfg.IntraOpThreads, "INTRA_OP_THREADS"); err != nil {
 		return err
 	}
+	if err := applyIntEnv(&cfg.ParallelRuns, "MODEL_PARALLEL_RUNS"); err != nil {
+		return err
+	}
 	if err := applyIntEnv(&cfg.InterOpThreads, "INTER_OP_THREADS"); err != nil {
 		return err
 	}
@@ -342,6 +349,9 @@ func validate(cfg *Config) error {
 	}
 	if err := validateModelReload(cfg); err != nil {
 		return err
+	}
+	if cfg.ParallelRuns < 0 {
+		return errors.New("model parallel runs must not be negative")
 	}
 	return validateTLS(*cfg)
 }

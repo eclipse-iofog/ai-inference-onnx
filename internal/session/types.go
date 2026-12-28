@@ -42,6 +42,11 @@ type Config struct {
 	IntraOp int
 	// InterOp is the inter-op thread count passed to each session, including zero.
 	InterOp int
+	// ParallelRuns is how many runs of one model version may be active at a time, for models whose file does not say.
+	// Zero is automatic: Cores divided by the intra-op threads on the CPU, and one on an accelerator.
+	ParallelRuns int
+	// Cores is how many cores the process may use. It is only read when ParallelRuns is zero.
+	Cores int
 	// Providers is the execution provider chain for this load.
 	// The loader passes it through unchanged.
 	Providers []ort.Provider
@@ -136,6 +141,10 @@ type CatalogVersion struct {
 	Outputs []CatalogTensor
 	// MaxBatchSize is the recorded batch cap. Zero means requests are not stacked.
 	MaxBatchSize int
+	// ParallelRuns is how many runs of this version may be active at a time. Zero means no session is open.
+	ParallelRuns int
+	// Threads is the intra-op thread count of the open session. Zero is the runtime default.
+	Threads int
 	// Revision changes when the inputs or outputs change. Zero means no session is open.
 	Revision uint64
 }

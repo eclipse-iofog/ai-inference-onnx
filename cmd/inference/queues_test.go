@@ -26,8 +26,8 @@ func TestOneQueuePerVersion(t *testing.T) {
 				return []batch.Tensor{{Name: "C", Shape: []int64{1}, Data: []byte{0, 0, 0, 0}}}, nil, nil
 			}
 		},
-		settings: func(_, _ string) (int, time.Duration, bool) {
-			return 0, 0, true
+		settings: func(_, _ string) (queueSettings, bool) {
+			return queueSettings{}, true
 		},
 	}
 	var once sync.Once
@@ -78,6 +78,35 @@ func TestOneQueuePerVersion(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("version 1 did not finish")
+	}
+}
+
+func TestQueueFollowsTheSettings(t *testing.T) {
+	t.Parallel()
+	settings := queueSettings{runs: 1}
+	queues := &inferQueues{
+		capacity: 1,
+		pool:     memPool{},
+		slot: func(string, string, uint64) batch.Slot {
+			return func(context.Context, []batch.Tensor) ([]batch.Tensor, func(), error) { return nil, nil, nil }
+		},
+		settings: func(_, _ string) (queueSettings, bool) { return settings, true },
+	}
+	get := func() *batch.Batcher {
+		t.Helper()
+		b, err := queues.batcher("add", "1", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	first := get()
+	if get() != first {
+		t.Fatal("the queue changed without a new setting")
+	}
+	settings.runs = 2
+	if get() == first {
+		t.Fatal("the queue kept the old number of runs")
 	}
 }
 
