@@ -147,21 +147,21 @@ func TestSnapshotsStayOnTheDashboardAccount(t *testing.T) {
 	}
 
 	models := waitPage(t, port, "/models", "engine-b")
-	if strings.Count(models, `class="model"`) != 1 || strings.Count(models, "wafer-defect") != 1 {
+	if strings.Count(models, `class="model"`) != 1 || strings.Count(models, ">wafer-defect<") != 1 {
 		t.Fatalf("models row:\n%s", models)
 	}
-	if !strings.Contains(models, `href="/engines/engine-a"`) || !strings.Contains(models, `href="/engines/engine-b"`) || !strings.Contains(models, "unknown") {
+	if !strings.Contains(models, `href="/engines/engine-a?model=wafer-defect"`) || !strings.Contains(models, `href="/engines/engine-b?model=wafer-defect"`) || !strings.Contains(models, "No requests") {
 		t.Fatalf("models page:\n%s", models)
 	}
 	if strings.Contains(models, "engine-other") || strings.Contains(models, "other-defect") || strings.Contains(models, "NATS is not") {
 		t.Fatalf("models page:\n%s", models)
 	}
-	nodes := getBody(t, port, "/nodes")
-	if !strings.Contains(nodes, "node-1") || !strings.Contains(nodes, "node-2") || strings.Contains(nodes, "node-other") {
-		t.Fatalf("nodes page:\n%s", nodes)
+	engines := getBody(t, port, "/engines")
+	if !strings.Contains(engines, "node-1") || !strings.Contains(engines, "node-2") || strings.Contains(engines, "node-other") {
+		t.Fatalf("engines page:\n%s", engines)
 	}
 	engine := getBody(t, port, "/engines/engine-b")
-	if !strings.Contains(engine, "wafer-engine-b") || !strings.Contains(engine, "Queue depth 1") {
+	if !strings.Contains(engine, "wafer-engine-b") || !strings.Contains(engine, "All for wafer-defect") {
 		t.Fatalf("engine page:\n%s", engine)
 	}
 
@@ -201,7 +201,7 @@ func TestSubscriptionReturnsAfterReconnect(t *testing.T) {
 
 	natsPort := acc.stop(t)
 	body := waitPage(t, port, "/models", "NATS is not connected.")
-	if strings.Contains(body, "NATS is not configured.") {
+	if strings.Contains(body, "NATS is not configured.") || !strings.Contains(body, ">wafer-defect<") {
 		t.Fatalf("body %s", body)
 	}
 	status, health := get(t, port, "/health")
@@ -282,8 +282,8 @@ func TestSubscriberUsesClientRetry(t *testing.T) {
 	if opts.CustomReconnectDelayCB != nil {
 		t.Fatal("a custom delay replaces the client backoff")
 	}
-	if opts.RootCAsCB != nil || opts.Secure {
-		t.Fatal("plaintext server was configured for TLS")
+	if opts.Secure {
+		t.Fatal("nats:// insists on TLS")
 	}
 	if sub.status() != page.ConnectionDown {
 		t.Fatalf("status %v", sub.status())
@@ -303,8 +303,19 @@ func TestSubscriberUsesClientRetry(t *testing.T) {
 	}
 }
 
+// TestMissingCAFileRetries has a server that requires TLS. A nats:// URL follows it.
 func TestMissingCAFileRetries(t *testing.T) {
 	t.Parallel()
+	for _, scheme := range []string{"tls", "nats"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+			missingCARetries(t, scheme)
+		})
+	}
+}
+
+func missingCARetries(t *testing.T, scheme string) {
+	t.Helper()
 	leaf := mintCert(t, nil, certKindCA)
 	serverCert := mintCert(t, &leaf, certKindServer)
 	pair, err := tls.X509KeyPair(serverCert.certPEM, serverCert.keyPEM)
@@ -326,7 +337,7 @@ func TestMissingCAFileRetries(t *testing.T) {
 	caPath := filepath.Join(t.TempDir(), "ca.pem")
 	var logs lockedBuf
 	sub, err := dialSubscriber(config{
-		NATSServerURL: fmt.Sprintf("tls://127.0.0.1:%d", serverPort(t, srv)),
+		NATSServerURL: fmt.Sprintf("%s://127.0.0.1:%d", scheme, serverPort(t, srv)),
 		NATSCredsPath: creds,
 		NATSCAFile:    caPath,
 	}, store.New(nil), newLogger(&logs, "info"))

@@ -1,11 +1,11 @@
 # CPU engine image.
 # The runtime library comes from the onnxruntime build context.
-# amd64 and arm64 land on UBI 9.8 Micro. riscv64 lands on distroless.
+# amd64 and arm64 land on UBI 9.9 Micro. riscv64 lands on distroless.
 # The binary loads the library at run time and does not link it.
 
 FROM scratch AS onnxruntime
 
-FROM registry.access.redhat.com/ubi9/ubi:9.8@sha256:87f66688da4e206d5a1877088626c542288a5ccd97898cf363b588d57817e6be AS engine-ubi
+FROM registry.access.redhat.com/ubi9/ubi:9.9@sha256:2d21cd0f4df65ece0483d3c4469887d09070077ebef20efb9f3da67016718096 AS engine-ubi
 
 ARG TARGETARCH
 RUN dnf install -y --setopt=install_weak_deps=False \
@@ -45,7 +45,7 @@ RUN set -eu; \
       exit 1; \
     fi
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS engine-cross
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS engine-cross
 
 ARG TARGETARCH
 RUN apt-get update \
@@ -82,7 +82,7 @@ RUN set -eu; \
       exit 1; \
     fi
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.8@sha256:f26ef64172ea61f5ac5ba4be8c5c738bf8760b22b3e5148ce7b40f7308ab32db AS user-staging-ubi
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.9@sha256:66d1fdeeb28ccb47a769750494fddba2b23ddbca7dc3958f67ede3ff1d501b3d AS user-staging-ubi
 
 # The first zone-data install leaves the zone names as empty links. Reinstall fills them in.
 RUN microdnf install -y --setopt=install_weak_deps=0 \
@@ -368,7 +368,7 @@ RUN set -eu; \
     done; \
     [ "$fail" -eq 0 ]
 
-FROM registry.access.redhat.com/ubi9/ubi-micro:9.8@sha256:d3499a0896e2d6a1642f922615831bc5c2fd513bbb34f3446cabba530d9d54a2 AS final-ubi
+FROM registry.access.redhat.com/ubi9/ubi-micro:9.9@sha256:1e9b608b3cc00106edbb51b396c9cc4abd7f390b1bec3dbff769afd14ec12d03 AS final-ubi
 
 COPY --from=runtime-staging-ubi /staging/ /
 

@@ -56,7 +56,7 @@ func TestIndex(t *testing.T) {
 		{
 			Name:     "add",
 			State:    StateReady,
-			Reason:   "should be cleared",
+			Reason:   "new file could not be loaded",
 			Versions: []ModelVersion{{Version: "1"}},
 		},
 	}
@@ -65,7 +65,7 @@ func TestIndex(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 	want := []IndexEntry{
-		{Name: "add", Version: "1", State: StateReady, Reason: ""},
+		{Name: "add", Version: "1", State: StateReady, Reason: "new file could not be loaded"},
 		{Name: "plain", State: StateUnavailable, Reason: "no ONNX model in directory"},
 		{Name: "zeta", Version: "2", State: StateLoading, Reason: "model is loading"},
 		{Name: "zeta", Version: "10", State: StateLoading, Reason: "model is loading"},
@@ -98,12 +98,12 @@ func TestIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason, ok := readyFields["reason"].(string)
-	if !ok || reason != "" {
+	if !ok || reason != "new file could not be loaded" {
 		t.Fatalf("ready reason %v body %s", readyFields["reason"], readyBody)
 	}
 
 	ready := Index(directories, true)
-	if len(ready) != 1 || ready[0].Name != "add" || ready[0].State != StateReady || ready[0].Reason != "" {
+	if len(ready) != 1 || ready[0].Name != "add" || ready[0].State != StateReady || ready[0].Reason != "new file could not be loaded" {
 		t.Fatalf("ready rows %+v", ready)
 	}
 	if Index(nil, false) == nil || len(Index(nil, true)) != 0 {
@@ -158,9 +158,9 @@ func TestSelect(t *testing.T) {
 	assertSelect(t, directories, "zeta", "", KindLoading, http.StatusServiceUnavailable, "model is loading")
 	assertSelect(t, directories, "zeta", "1", KindLoading, http.StatusServiceUnavailable, "model is loading")
 	assertSelect(t, directories, "zeta", "2", KindNotFound, http.StatusNotFound, `version "2" was not found`)
-	assertSelect(t, directories, "alpha", "", KindUnavailable, http.StatusBadRequest, "session could not be opened")
-	assertSelect(t, directories, "alpha", "1", KindUnavailable, http.StatusBadRequest, "session could not be opened")
-	assertSelect(t, directories, "plain", "", KindUnavailable, http.StatusBadRequest, "no ONNX model in directory")
+	assertSelect(t, directories, "alpha", "", KindUnavailable, http.StatusServiceUnavailable, "session could not be opened")
+	assertSelect(t, directories, "alpha", "1", KindUnavailable, http.StatusServiceUnavailable, "session could not be opened")
+	assertSelect(t, directories, "plain", "", KindUnavailable, http.StatusServiceUnavailable, "no ONNX model in directory")
 	assertSelect(t, directories, "plain", "1", KindNotFound, http.StatusNotFound, `version "1" was not found`)
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -30,11 +31,22 @@ const (
 	defaultThreads         = 1
 	defaultQueueCapacity   = 8
 	defaultMaxPayloadBytes = 32 << 20 // 32 MiB
+	// unsetInflightBytes marks MaxInflightBytes as not configured until the payload limit is known.
+	unsetInflightBytes = math.MinInt
+	// inflightPayloads is how many payloads of the largest size fit in the default MaxInflightBytes.
+	inflightPayloads       = 4
 	defaultMetricsInterval = 10 * time.Second
 	defaultConfigPath      = "/etc/inference/config.yaml"
 	defaultLogLevel        = "info"
 	minStaticTokenBytes    = 32
 	serverIDBytes          = 16
+)
+
+const (
+	// ReloadLoadFirst opens the new model while the old one serves, and then switches.
+	ReloadLoadFirst = "load-first"
+	// ReloadCloseFirst closes the old model before the new one is opened, so only one is in memory.
+	ReloadCloseFirst = "close-first"
 )
 
 // Config is the server settings after defaults, the YAML file, and the environment are applied.
@@ -63,7 +75,8 @@ type Config struct {
 	NATSServerURL string
 	// NATSCredsPath is the NATS credentials file. Empty means unset.
 	NATSCredsPath string
-	// NATSCAFile is the authority trusted for a TLS NATS server. Empty means unset.
+	// NATSCAFile is the authority trusted for a NATS server that uses TLS. Empty means unset.
+	// It is NATS_CA_FILE, or natsCAFile, or NATS_CA_PATH, in this order.
 	NATSCAFile string
 	// TLSEnabled is true when REST and gRPC present a certificate.
 	TLSEnabled bool
@@ -77,10 +90,17 @@ type Config struct {
 	LogLevel string
 	// IntraOpThreads is the intra-op thread count.
 	IntraOpThreads int
+	// ParallelRuns is how many runs of one model version may be active at a time. Zero is automatic.
+	ParallelRuns int
 	// InterOpThreads is the inter-op thread count.
 	InterOpThreads int
 	// MaxPayloadBytes is the maximum request payload size.
 	MaxPayloadBytes int
+	// MaxInflightBytes is the limit on the request bytes that all callers hold together.
+	// Load sets it to four times MaxPayloadBytes when it is not configured.
+	MaxInflightBytes int
+	// ModelReload is ReloadLoadFirst or ReloadCloseFirst.
+	ModelReload string
 	// QueueCapacity is the per-model queue limit.
 	QueueCapacity int
 	// BatchDelayMicroseconds is how long a short queue waits before it runs.
@@ -122,7 +142,10 @@ type fileConfig struct {
 	IntraOpThreads         *int    `yaml:"intraOpThreads"`
 	InterOpThreads         *int    `yaml:"interOpThreads"`
 	MaxPayloadBytes        *int    `yaml:"maxPayloadBytes"`
+	MaxInflightBytes       *int    `yaml:"maxInflightBytes"`
+	ParallelRuns           *int    `yaml:"modelParallelRuns"`
 	QueueCapacity          *int    `yaml:"queueCapacity"`
+	ModelReload            *string `yaml:"modelReload"`
 	BatchDelayMicroseconds *int    `yaml:"batchDelayMicroseconds"`
 	MetricsInterval        *string `yaml:"metricsInterval"`
 	ServerID               *string `yaml:"serverId"`
@@ -145,6 +168,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.ServerID = serverID
+	switch {
+	case cfg.MaxInflightBytes == unsetInflightBytes:
+		payload := min(max(cfg.MaxPayloadBytes, 0), math.MaxInt/inflightPayloads)
+		cfg.MaxInflightBytes = inflightPayloads * payload
+	case cfg.MaxInflightBytes < 1:
+		return Config{}, errors.New("max inflight bytes must be greater than zero")
+	default:
+	}
 	applyLabels(&cfg)
 	if err := validate(&cfg); err != nil {
 		return Config{}, err
@@ -154,17 +185,19 @@ func Load() (Config, error) {
 
 func defaults() Config {
 	return Config{
-		ModelsPath:      defaultModelsPath,
-		KnowledgePath:   defaultKnowledgePath,
-		HTTPPort:        defaultHTTPPort,
-		GRPCPort:        defaultGRPCPort,
-		MetricsPort:     defaultMetricsPort,
-		IntraOpThreads:  defaultThreads,
-		InterOpThreads:  defaultThreads,
-		MaxPayloadBytes: defaultMaxPayloadBytes,
-		QueueCapacity:   defaultQueueCapacity,
-		MetricsInterval: defaultMetricsInterval,
-		LogLevel:        defaultLogLevel,
+		ModelsPath:       defaultModelsPath,
+		KnowledgePath:    defaultKnowledgePath,
+		HTTPPort:         defaultHTTPPort,
+		GRPCPort:         defaultGRPCPort,
+		MetricsPort:      defaultMetricsPort,
+		IntraOpThreads:   defaultThreads,
+		InterOpThreads:   defaultThreads,
+		MaxPayloadBytes:  defaultMaxPayloadBytes,
+		MaxInflightBytes: unsetInflightBytes,
+		QueueCapacity:    defaultQueueCapacity,
+		ModelReload:      ReloadLoadFirst,
+		MetricsInterval:  defaultMetricsInterval,
+		LogLevel:         defaultLogLevel,
 	}
 }
 
@@ -211,9 +244,12 @@ func applyFile(cfg *Config) (string, bool, error) {
 	setTrimmed(&cfg.TLSCA, file.TLSCA)
 	setNonEmpty(&cfg.LogLevel, file.LogLevel)
 	setInt(&cfg.IntraOpThreads, file.IntraOpThreads)
+	setInt(&cfg.ParallelRuns, file.ParallelRuns)
 	setInt(&cfg.InterOpThreads, file.InterOpThreads)
 	setInt(&cfg.MaxPayloadBytes, file.MaxPayloadBytes)
+	setInt(&cfg.MaxInflightBytes, file.MaxInflightBytes)
 	setInt(&cfg.QueueCapacity, file.QueueCapacity)
+	setNonEmpty(&cfg.ModelReload, file.ModelReload)
 	setInt(&cfg.BatchDelayMicroseconds, file.BatchDelayMicroseconds)
 	if file.MetricsInterval != nil {
 		interval, parseErr := time.ParseDuration(strings.TrimSpace(*file.MetricsInterval))
@@ -254,6 +290,10 @@ func applyEnv(cfg *Config) error {
 	applyTrimmedEnv(&cfg.NATSServerURL, "NATS_SERVER_URL")
 	applyTrimmedEnv(&cfg.NATSCredsPath, "NATS_CREDS_PATH")
 	applyNonEmptyEnv(&cfg.NATSCAFile, "NATS_CA_FILE")
+	if cfg.NATSCAFile == "" {
+		// The platform sets this variable. A setting of the operator comes first.
+		applyNonEmptyEnv(&cfg.NATSCAFile, "NATS_CA_PATH")
+	}
 	if err := applyBoolEnv(&cfg.TLSEnabled, "TLS_ENABLED"); err != nil {
 		return err
 	}
@@ -261,13 +301,20 @@ func applyEnv(cfg *Config) error {
 	applyTrimmedEnv(&cfg.TLSKey, "TLS_KEY")
 	applyTrimmedEnv(&cfg.TLSCA, "TLS_CA")
 	applyNonEmptyEnv(&cfg.LogLevel, "LOG_LEVEL")
+	applyNonEmptyEnv(&cfg.ModelReload, "MODEL_RELOAD")
 	if err := applyIntEnv(&cfg.IntraOpThreads, "INTRA_OP_THREADS"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.ParallelRuns, "MODEL_PARALLEL_RUNS"); err != nil {
 		return err
 	}
 	if err := applyIntEnv(&cfg.InterOpThreads, "INTER_OP_THREADS"); err != nil {
 		return err
 	}
 	if err := applyIntEnv(&cfg.MaxPayloadBytes, "MAX_PAYLOAD_BYTES"); err != nil {
+		return err
+	}
+	if err := applyIntEnv(&cfg.MaxInflightBytes, "MAX_INFLIGHT_BYTES"); err != nil {
 		return err
 	}
 	if err := applyIntEnv(&cfg.QueueCapacity, "QUEUE_CAPACITY"); err != nil {
@@ -305,6 +352,12 @@ func validate(cfg *Config) error {
 	if err := validateLogLevel(cfg); err != nil {
 		return err
 	}
+	if err := validateModelReload(cfg); err != nil {
+		return err
+	}
+	if cfg.ParallelRuns < 0 {
+		return errors.New("model parallel runs must not be negative")
+	}
 	return validateTLS(*cfg)
 }
 
@@ -336,6 +389,16 @@ func validateLogLevel(cfg *Config) error {
 		return nil
 	default:
 		return fmt.Errorf("log level %q is not supported", cfg.LogLevel)
+	}
+}
+
+func validateModelReload(cfg *Config) error {
+	switch canonical := strings.ToLower(cfg.ModelReload); canonical {
+	case ReloadLoadFirst, ReloadCloseFirst:
+		cfg.ModelReload = canonical
+		return nil
+	default:
+		return fmt.Errorf("model reload %q is not supported, use %s or %s", cfg.ModelReload, ReloadLoadFirst, ReloadCloseFirst)
 	}
 }
 

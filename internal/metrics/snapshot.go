@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	dto "github.com/prometheus/client_model/go"
 )
@@ -23,8 +24,12 @@ type ModelState struct {
 	Version string
 	// State is ready, loading, or unavailable.
 	State State
-	// Reason is empty when State is ready.
+	// Reason is empty when State is ready, unless new files could not be loaded and the old model still serves.
 	Reason string
+	// ReloadFailures counts the changes of the model that could not be loaded while the old model kept serving.
+	ReloadFailures uint64
+	// LoadTime is how long the open session took to load. Zero means no session is open.
+	LoadTime time.Duration
 }
 
 // SnapshotMeta is the process identity and the answers copied into one snapshot.
@@ -57,7 +62,7 @@ func Subject(serverID string) string {
 }
 
 // Observe records the model list.
-// A version that remains keeps its counters. A version that is gone is removed.
+// A version that remains keeps its counters. A version that is gone is removed, and so are the series that its last run adds after that.
 // Ready is 1. Loading and unavailable are 0.
 func (r *Registry) Observe(models []ModelState) {
 	if r == nil {
@@ -66,13 +71,35 @@ func (r *Registry) Observe(models []ModelState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	next := make(map[versionKey]ModelState, len(models))
+	reloads := make(map[string]uint64)
 	for _, item := range models {
 		key := versionKey{model: item.Model, version: item.Version}
 		next[key] = item
 		r.SetState(item.Model, item.Version, item.State)
+		if item.LoadTime > 0 {
+			r.loadTime.WithLabelValues(item.Model, item.Version).Set(item.LoadTime.Seconds())
+		}
+		// Older lists may arrive late, so a lower total changes nothing.
+		total := max(reloads[item.Model], r.reloads[item.Model], item.ReloadFailures)
+		reloads[item.Model] = total
 	}
+	for model, total := range reloads {
+		r.reloadFailure.WithLabelValues(model).Add(float64(total - r.reloads[model]))
+	}
+	for model := range r.reloads {
+		if _, ok := reloads[model]; !ok {
+			r.reloadFailure.DeleteLabelValues(model)
+		}
+	}
+	r.reloads = reloads
 	for key := range r.known {
+		if _, ok := next[key]; !ok {
+			r.gone[key] = struct{}{}
+		}
+	}
+	for key := range r.gone {
 		if _, ok := next[key]; ok {
+			delete(r.gone, key)
 			continue
 		}
 		r.Remove(key.model, key.version)
@@ -88,13 +115,20 @@ func (r *Registry) Snapshot(meta SnapshotMeta) ([]byte, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	values, err := r.gatherValues()
-	if err != nil {
+	families, err := r.prom.Gather()
+	if err != nil && len(families) == 0 {
 		return nil, err
 	}
+	values := gaugesAndCounters(families)
 	models := make([]snapshotModel, 0, len(r.known))
+	times := requestBuckets(families)
 	for _, item := range r.known {
-		models = append(models, modelDocument(item, values))
+		doc := modelDocument(item, values)
+		doc.RequestBuckets = times[versionKey{model: item.Model, version: item.Version}]
+		if doc.RequestBuckets == nil {
+			doc.RequestBuckets = make([]uint64, len(timeBuckets)+1)
+		}
+		models = append(models, doc)
 	}
 	sortModels(models)
 	providers := meta.ExecutionProviders
@@ -113,6 +147,10 @@ func (r *Registry) Snapshot(meta SnapshotMeta) ([]byte, error) {
 		MicroserviceName:   meta.MicroserviceName,
 		NodeUID:            meta.NodeUID,
 		ApplicationName:    meta.ApplicationName,
+		RequestBounds:      timeBuckets,
+		QueueCapacity:      optional(values, nameQueueCapacity),
+		Bytes:              optional(values, nameBytes),
+		BytesLimit:         optional(values, nameBytesLimit),
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
@@ -133,6 +171,11 @@ type snapshotDoc struct {
 	MicroserviceName   string          `json:"microservice_name,omitempty"`
 	NodeUID            string          `json:"node_uid,omitempty"`
 	ApplicationName    string          `json:"application_name,omitempty"`
+	// RequestBounds are the upper bounds of RequestBuckets on every model, in seconds, without the last one, which has no limit.
+	RequestBounds []float64 `json:"inference_request_seconds_le"`
+	QueueCapacity *uint64   `json:"inference_queue_capacity,omitempty"`
+	Bytes         *uint64   `json:"inference_inflight_bytes,omitempty"`
+	BytesLimit    *uint64   `json:"inference_inflight_bytes_limit,omitempty"`
 }
 
 type snapshotModel struct {
@@ -149,6 +192,10 @@ type snapshotModel struct {
 	Waiting uint64 `json:"inference_queue_duration_us"`
 	Compute uint64 `json:"inference_compute_infer_duration_us"`
 	Ready   uint64 `json:"inference_model_ready"`
+	// RequestBuckets counts the requests that returned a result within each bound. The last number is all of them.
+	RequestBuckets []uint64 `json:"inference_request_seconds_bucket"`
+	// LoadTime is in seconds. It is absent until the version was loaded once.
+	LoadTime float64 `json:"inference_model_load_seconds,omitempty"`
 }
 
 type counts struct {
@@ -186,6 +233,8 @@ func modelDocument(item ModelState, values map[seriesKey]float64) snapshotModel 
 		Waiting: whole(values[labels.named(nameWaiting)]),
 		Compute: whole(values[labels.named(nameCompute)]),
 		Ready:   whole(values[labels.named(nameReady)]),
+
+		LoadTime: values[labels.named(nameLoadTime)],
 	}
 }
 
@@ -220,11 +269,45 @@ func compareVersion(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-func (r *Registry) gatherValues() (map[seriesKey]float64, error) {
-	families, err := r.prom.Gather()
-	if err != nil && len(families) == 0 {
-		return nil, err
+// optional returns the value of a series without labels, or nil when this process does not have it.
+func optional(values map[seriesKey]float64, name string) *uint64 {
+	value, ok := values[seriesKey{name: name}]
+	if !ok {
+		return nil
 	}
+	n := whole(value)
+	return &n
+}
+
+// requestBuckets returns the cumulative counts of the request time for each version, one for each bound and then the total.
+func requestBuckets(families []*dto.MetricFamily) map[versionKey][]uint64 {
+	out := make(map[versionKey][]uint64)
+	for _, family := range families {
+		if family.GetName() != nameRequestTime {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			var key versionKey
+			for _, label := range metric.GetLabel() {
+				switch label.GetName() {
+				case "model":
+					key.model = label.GetValue()
+				case "version":
+					key.version = label.GetValue()
+				}
+			}
+			histogram := metric.GetHistogram()
+			counts := make([]uint64, 0, len(timeBuckets)+1)
+			for _, bucket := range histogram.GetBucket() {
+				counts = append(counts, bucket.GetCumulativeCount())
+			}
+			out[key] = append(counts, histogram.GetSampleCount())
+		}
+	}
+	return out
+}
+
+func gaugesAndCounters(families []*dto.MetricFamily) map[seriesKey]float64 {
 	values := make(map[seriesKey]float64)
 	for _, family := range families {
 		name := family.GetName()
@@ -247,7 +330,7 @@ func (r *Registry) gatherValues() (map[seriesKey]float64, error) {
 			values[key] = value
 		}
 	}
-	return values, nil
+	return values
 }
 
 func metricValue(metric *dto.Metric) (float64, bool) {

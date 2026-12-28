@@ -169,9 +169,11 @@ type slotCall struct {
 
 // fakeSlot echoes input 0 as output "y". It records each call and whether two calls overlapped.
 type fakeSlot struct {
-	hold     chan struct{}
-	entered  chan struct{}
-	err      error
+	hold    chan struct{}
+	entered chan struct{}
+	err     error
+	// check fails a call whose inputs it refuses.
+	check    func(inputs []Tensor) error
 	active   atomic.Int32
 	overlap  atomic.Bool
 	released atomic.Int32
@@ -211,6 +213,11 @@ func (f *fakeSlot) run(ctx context.Context, inputs []Tensor) ([]Tensor, func(), 
 	}
 	if f.err != nil {
 		return nil, nil, f.err
+	}
+	if f.check != nil {
+		if err := f.check(inputs); err != nil {
+			return nil, nil, err
+		}
 	}
 	in := inputs[0]
 	out := Tensor{Name: "y", Datatype: in.Datatype, Shape: slices.Clone(in.Shape), Data: bytes.Clone(in.Data)}
@@ -270,6 +277,7 @@ type rigOptions struct {
 	maxBatch int
 	delay    time.Duration
 	capacity int
+	runs     int
 	held     bool
 	recorder Recorder
 	model    string
@@ -290,6 +298,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 		Key:          Key{Model: model, Version: version},
 		MaxBatchSize: o.maxBatch,
 		Delay:        o.delay,
+		Runs:         o.runs,
 		Capacity:     o.capacity,
 		Admit:        r.gate.admit,
 		Pool:         r.pool,
@@ -302,7 +311,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 	}
 	r.b = b
 	t.Cleanup(func() {
-		if r.slot.overlap.Load() {
+		if o.runs <= 1 && r.slot.overlap.Load() {
 			t.Error("two slot calls overlapped")
 		}
 	})

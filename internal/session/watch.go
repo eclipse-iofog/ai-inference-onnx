@@ -268,25 +268,17 @@ func (w *Watcher) syncName(name string) {
 }
 
 func (w *Watcher) syncAll() error {
-	discovered, err := discover.Resolve(w.cfg.ModelsRoot)
-	if err != nil {
+	if err := w.repo.Sync(w.ctx, w.cfg); err != nil {
 		return err
-	}
-	seen := make(map[string]struct{}, len(discovered))
-	for _, model := range discovered {
-		seen[model.Name] = struct{}{}
-		w.repo.apply(w.cfg, model)
-	}
-	for _, name := range w.repo.modelNames() {
-		if _, ok := seen[name]; !ok {
-			w.repo.remove(name)
-		}
 	}
 	w.rewatch()
 	return nil
 }
 
 func (w *Watcher) syncOne(name string) {
+	if w.ctx.Err() != nil {
+		return
+	}
 	discovered, err := discover.Resolve(w.cfg.ModelsRoot)
 	if err != nil {
 		return

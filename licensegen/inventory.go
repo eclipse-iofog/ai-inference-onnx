@@ -7,6 +7,9 @@ import (
 	"github.com/Datasance/license-gen/gomod"
 )
 
+// geistVersion is the version in the font files under dashboard/internal/page/assets/fonts.
+const geistVersion = "1.900"
+
 func buildInventory(repo string) ([]Component, Component, error) {
 	pins, err := parsePins(
 		filepath.Join(repo, "scripts/build-onnxruntime.sh"),
@@ -73,6 +76,24 @@ func buildInventory(repo string) ([]Component, Component, error) {
 		Closures:    []string{"dashboard", "engine"},
 		Relation:    relDepends,
 		Note:        "Toolchain pin from go.mod. The SBOM does not record the patch level of the machine that generated it.",
+	})
+
+	fontLicense, err := os.ReadFile(filepath.Join(repo, "dashboard/internal/page/assets/fonts/OFL.txt"))
+	if err != nil {
+		return nil, Component{}, err
+	}
+	add(Component{
+		Ref:         "pkg:github/vercel/geist-font@" + geistVersion,
+		Type:        "library",
+		Name:        "Geist fonts",
+		Version:     geistVersion,
+		PURL:        "pkg:github/vercel/geist-font@" + geistVersion,
+		Scope:       scopeRequired,
+		License:     "OFL-1.1",
+		LicenseText: normalizeNewlines(string(fontLicense)),
+		Closures:    []string{"dashboard"},
+		Relation:    relDepends,
+		Note:        "Geist and Geist Mono, embedded in the dashboard. The license is also staged as /licenses/Geist-OFL.txt.",
 	})
 
 	comps := make([]Component, 0, len(order))

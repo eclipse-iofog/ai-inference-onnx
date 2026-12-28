@@ -39,7 +39,7 @@ type Execution struct {
 	Ran bool
 	// Compute is the run duration. Each request in an executed batch adds it once.
 	Compute time.Duration
-	// Requests are the finished requests.
+	// Requests are the finished requests. It is empty when the run failed and its requests run again.
 	Requests []Request
 }
 
@@ -66,12 +66,18 @@ type Request struct {
 // A request that never ran adds one failure and does not add an execution or a batch size.
 // Each finished request adds its own end-to-end time and queue time.
 // Each request that ran adds the run duration once. A request that did not run adds no compute time.
+// An execution without requests answered nobody. It adds one execution and its run duration once.
+// The histograms of request and queue time take only successful requests, because a refusal ends at once and would hide slow ones.
 func (r *Registry) Record(ex Execution) {
-	if len(ex.Requests) == 0 {
+	if len(ex.Requests) == 0 && !ex.Ran {
 		return
 	}
+	var rows uint64
 	for _, req := range ex.Requests {
 		if req.Success {
+			rows += req.BatchSize
+			r.requestTime.WithLabelValues(ex.Model, ex.Version).Observe(seconds(req.Elapsed))
+			r.queueTime.WithLabelValues(ex.Model, ex.Version).Observe(seconds(req.Queued))
 			r.success.WithLabelValues(ex.Model, ex.Version).Add(1)
 			if req.BatchSize > 0 {
 				r.count.WithLabelValues(ex.Model, ex.Version).Add(float64(req.BatchSize))
@@ -87,8 +93,16 @@ func (r *Registry) Record(ex Execution) {
 		}
 		r.compute.WithLabelValues(ex.Model, ex.Version).Add(compute)
 	}
+	if len(ex.Requests) == 0 {
+		// The run answered nobody, but it took this time.
+		r.compute.WithLabelValues(ex.Model, ex.Version).Add(micros(ex.Compute))
+	}
 	if ex.Ran {
 		r.executed.WithLabelValues(ex.Model, ex.Version).Add(1)
+		r.runTime.WithLabelValues(ex.Model, ex.Version).Observe(seconds(ex.Compute))
+		if rows > 0 {
+			r.batchSize.WithLabelValues(ex.Model, ex.Version).Observe(float64(rows))
+		}
 	}
 }
 
@@ -99,6 +113,10 @@ func knownReason(reason Reason) Reason {
 	default:
 		return ReasonOther
 	}
+}
+
+func seconds(d time.Duration) float64 {
+	return max(d, 0).Seconds()
 }
 
 func micros(d time.Duration) float64 {

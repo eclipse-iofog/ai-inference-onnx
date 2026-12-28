@@ -37,6 +37,8 @@ func (m *loadedModel) catalog() CatalogModel {
 		Name:                   m.name,
 		State:                  m.state,
 		Reason:                 m.reason,
+		Detail:                 m.detail,
+		ReloadFailures:         m.reloadFailures,
 		QueueDelayMicroseconds: m.queueDelay,
 		QueueDelaySet:          m.queueDelaySet,
 	}
@@ -62,6 +64,10 @@ func (m *loadedModel) catalog() CatalogModel {
 			version.Inputs = catalogTensors(running.inputs)
 			version.Outputs = catalogTensors(running.outputs)
 			version.MaxBatchSize = running.maxBatch
+			version.ParallelRuns = running.runs
+			version.Threads = running.threads
+			version.LoadTime = running.loadTime
+			version.Revision = running.revision
 		}
 		view.Versions = append(view.Versions, version)
 	}

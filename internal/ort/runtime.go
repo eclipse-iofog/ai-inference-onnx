@@ -16,6 +16,11 @@ var (
 	errTensorClosed  = errors.New("read tensor: tensor is closed")
 )
 
+const (
+	spinDurationKey = "session.intra_op.spin_duration_us"
+	spinDurationUs  = "200"
+)
+
 // openSessions counts sessions this package still has open.
 // Shutdown refuses to run while the count is above zero.
 var (
@@ -103,6 +108,12 @@ func Open(modelPath string, intraOp, interOp int, providers []Provider) (session
 	if err = opts.SetInterOpNumThreads(interOp); err != nil {
 		return nil, fmt.Errorf("set inter-op threads: %w", err)
 	}
+	if intraOp != 1 {
+		// Waiting threads spin before they sleep. The runtime default spins longer and wastes the cores of other runs.
+		if err = opts.AddConfigEntry(spinDurationKey, spinDurationUs); err != nil {
+			return nil, fmt.Errorf("set thread spin time: %w", err)
+		}
+	}
 	for _, provider := range providers {
 		if err = opts.AppendExecutionProvider(provider.Name, provider.Options); err != nil {
 			return nil, fmt.Errorf("append execution provider: %w", err)
@@ -182,8 +193,8 @@ func (s *Session) Close() error {
 	return nil
 }
 
-// Tensor is a numeric tensor. A tensor created from a Go slice keeps that slice
-// until Close. The caller closes it, including after Run.
+// Tensor is a numeric or a text tensor. A numeric tensor created from a Go slice keeps
+// that slice until Close. The caller closes it, including after Run.
 type Tensor struct {
 	inner *onnxruntime.Tensor
 }
@@ -192,6 +203,26 @@ type Tensor struct {
 // data must stay unchanged until the tensor is closed.
 func NewTensor[T TensorElement](shape []int64, data []T) (*Tensor, error) {
 	inner, err := onnxruntime.CreateTensor(shape, data)
+	if err != nil {
+		return nil, fmt.Errorf("create tensor: %w", err)
+	}
+	return &Tensor{inner: inner}, nil
+}
+
+// NewRawTensor creates a tensor of an element type that has no Go type, such as ElementFloat16.
+// data is the elements in the byte order of the machine. It must stay unchanged until the tensor is closed.
+func NewRawTensor(element ElementType, shape []int64, data []byte) (*Tensor, error) {
+	inner, err := onnxruntime.NewTensorFromBytes(onnxruntime.TensorElementDataType(element), shape, data)
+	if err != nil {
+		return nil, fmt.Errorf("create tensor: %w", err)
+	}
+	return &Tensor{inner: inner}, nil
+}
+
+// NewStringTensor creates a text tensor. The runtime copies data.
+// An element that contains a zero byte is an error.
+func NewStringTensor(shape []int64, data []string) (*Tensor, error) {
+	inner, err := onnxruntime.CreateStringTensor(shape, data)
 	if err != nil {
 		return nil, fmt.Errorf("create tensor: %w", err)
 	}
@@ -226,7 +257,19 @@ func (t *Tensor) ElementType() ElementType {
 	return ElementType(t.inner.DataType())
 }
 
-// Bytes returns a raw view of the tensor. The slice is valid until Close.
+// Strings returns a copy of the elements of a text tensor.
+func (t *Tensor) Strings() ([]string, error) {
+	if t == nil || t.inner == nil {
+		return nil, errTensorClosed
+	}
+	data, err := t.inner.StringData()
+	if err != nil {
+		return nil, fmt.Errorf("read tensor: %w", err)
+	}
+	return data, nil
+}
+
+// Bytes returns a raw view of a tensor that is not text. The slice is valid until Close.
 func (t *Tensor) Bytes() ([]byte, error) {
 	if t == nil || t.inner == nil {
 		return nil, errTensorClosed

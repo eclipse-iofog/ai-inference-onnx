@@ -40,6 +40,22 @@ func TestInferJSONAndBinary(t *testing.T) {
 	}
 }
 
+func TestNaNOutputAsJSON(t *testing.T) {
+	t.Parallel()
+	reply := threesReply()
+	binary.LittleEndian.PutUint32(reply.Outputs[0].Data, math.Float32bits(float32(math.NaN())))
+	srv := inferServer(t, []batch.Directory{addDirectory()}, &spyRunner{reply: reply}, 1<<20, nil)
+	rec := postInfer(t, srv, "/v2/models/add/infer", []byte(addJSON("x")), nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "ask for binary output") {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+	headers := map[string]string{"Inference-Header-Content-Length": strconv.Itoa(len(addBinaryHeader("x")))}
+	rec = postInfer(t, srv, "/v2/models/add/infer", addBinary("x"), headers)
+	if rec.Code != http.StatusOK || !bytes.HasSuffix(rec.Body.Bytes(), reply.Outputs[0].Data) {
+		t.Fatalf("binary output: status %d", rec.Code)
+	}
+}
+
 func TestInferRejections(t *testing.T) {
 	t.Parallel()
 	runner := &spyRunner{reply: threesReply()}
@@ -100,7 +116,7 @@ func TestInferQueueFullLoadingAndUnavailable(t *testing.T) {
 	loading := postInfer(t, srv, "/v2/models/zeta/infer", []byte(boxJSON(0)), nil)
 	assertErrorText(t, loading, http.StatusServiceUnavailable, loadingReason)
 	unavailable := postInfer(t, srv, "/v2/models/alpha/versions/1/infer", []byte(boxJSON(0)), nil)
-	assertErrorText(t, unavailable, http.StatusBadRequest, unavailableReason)
+	assertErrorText(t, unavailable, http.StatusServiceUnavailable, unavailableReason)
 
 	slot.release()
 	waitRec(t, holder)

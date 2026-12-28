@@ -23,16 +23,21 @@ type logRecord struct {
 func TestModelStateLines(t *testing.T) {
 	var buf bytes.Buffer
 	logger := newLogger(&buf, "info")
-	logModelState(logger, "add", session.Ready, nil)
-	logModelState(logger, "add", session.Loading, nil)
+	logModelState(logger, "add", session.Ready, nil, 0)
+	logModelState(logger, "add", session.Loading, nil, 0)
 	logModelState(logger, "broken", session.Unavailable, []session.CatalogModel{{
 		Name:   "broken",
 		Reason: "model file is missing",
-	}})
+		Detail: "open /models/broken/model.onnx: model file is missing",
+	}}, 0)
+	logModelState(logger, "kept", session.Ready, []session.CatalogModel{{
+		Name:   "kept",
+		Reason: "new file could not be loaded",
+	}}, 0)
 	logger.Debug("request timing")
 
 	lines := decodeLog(t, buf.String())
-	if len(lines) != 3 {
+	if len(lines) != 4 {
 		t.Fatalf("lines %d: %s", len(lines), buf.String())
 	}
 	if !strings.EqualFold(lines[0].Level, "info") || lines[0].Msg != "model" || lines[0].State != string(session.Ready) {
@@ -41,11 +46,35 @@ func TestModelStateLines(t *testing.T) {
 	if !strings.EqualFold(lines[1].Level, "info") || lines[1].Msg != "model" || lines[1].State != string(session.Loading) {
 		t.Fatalf("load line %+v", lines[1])
 	}
-	if !strings.EqualFold(lines[2].Level, "warn") || lines[2].Msg != "model" || lines[2].State != string(session.Unavailable) || lines[2].Reason != "model file is missing" {
+	if !strings.EqualFold(lines[2].Level, "warn") || lines[2].Msg != "model" || lines[2].State != string(session.Unavailable) || lines[2].Reason != "open /models/broken/model.onnx: model file is missing" {
 		t.Fatalf("unavailable line %+v", lines[2])
+	}
+	if !strings.EqualFold(lines[3].Level, "warn") || lines[3].State != string(session.Ready) || lines[3].Reason != "new file could not be loaded" {
+		t.Fatalf("kept line %+v", lines[3])
 	}
 	if strings.Contains(strings.ToLower(buf.String()), "debug") || strings.Contains(buf.String(), "request timing") {
 		t.Fatalf("debug line present: %s", buf.String())
+	}
+}
+
+func TestModelLineWarnsAboutTooManyThreads(t *testing.T) {
+	models := []session.CatalogModel{{Name: "add", State: session.Ready, Versions: []session.CatalogVersion{{ParallelRuns: 2, Threads: 2}}}}
+	for cores, level := range map[int]string{0: "INFO", 2: "WARN", 3: "INFO"} {
+		var buf bytes.Buffer
+		logModelState(newLogger(&buf, "info"), "add", session.Ready, models, cores)
+		out := buf.String()
+		if !strings.Contains(out, `"level":"`+level+`"`) || !strings.Contains(out, `"parallel_runs":2,"intra_op_threads":2`) || strings.Contains(out, "warning") != (level == "WARN") {
+			t.Errorf("%d cores: %s", cores, out)
+		}
+	}
+}
+
+func TestModelLineCountsDefaultThreadsAsEveryCore(t *testing.T) {
+	models := []session.CatalogModel{{Name: "add", State: session.Ready, Versions: []session.CatalogVersion{{ParallelRuns: 2}}}}
+	var buf bytes.Buffer
+	logModelState(newLogger(&buf, "info"), "add", session.Ready, models, 4)
+	if !strings.Contains(buf.String(), "5 threads can be busy") {
+		t.Fatal(buf.String())
 	}
 }
 

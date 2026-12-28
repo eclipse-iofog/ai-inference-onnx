@@ -8,8 +8,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
+
+// boundLimit is the most bounds of the request time on one snapshot.
+const boundLimit = 100
 
 func decode(body []byte) (snapshot, bool) {
 	if !utf8.Valid(body) {
@@ -73,7 +77,23 @@ func snapshotFrom(obj map[string]any) (snapshot, bool) {
 	if !ok {
 		return snapshot{}, false
 	}
-	models, ok := decodeModels(obj["models"])
+	bounds, ok := optionalBounds(obj, "inference_request_seconds_le")
+	if !ok {
+		return snapshot{}, false
+	}
+	capacity, ok := optionalUint(obj, "inference_queue_capacity")
+	if !ok {
+		return snapshot{}, false
+	}
+	held, ok := optionalUint(obj, "inference_inflight_bytes")
+	if !ok {
+		return snapshot{}, false
+	}
+	limit, ok := optionalUint(obj, "inference_inflight_bytes_limit")
+	if !ok {
+		return snapshot{}, false
+	}
+	models, ok := decodeModels(obj["models"], len(bounds))
 	if !ok {
 		return snapshot{}, false
 	}
@@ -87,32 +107,42 @@ func snapshotFrom(obj map[string]any) (snapshot, bool) {
 		natsConnected:      connected,
 		executionProviders: providers,
 		ortVersion:         ortVersion,
+		bounds:             bounds,
+		queueCapacity:      capacity,
+		bytes:              held,
+		bytesLimit:         limit,
 		models:             models,
 	}, true
 }
 
-func decodeModels(v any) ([]Model, bool) {
+func decodeModels(v any, bounds int) ([]Model, bool) {
 	items, ok := v.([]any)
-	if !ok {
+	if !ok || len(items) > modelLimit {
 		return nil, false
 	}
 	models := make([]Model, 0, len(items))
+	seen := make(map[[2]string]bool, len(items))
 	for _, item := range items {
 		obj, objOK := asMap(item)
 		if !objOK {
 			return nil, false
 		}
-		model, modelOK := decodeModel(obj)
+		model, modelOK := decodeModel(obj, bounds)
 		if !modelOK {
 			return nil, false
 		}
+		id := [2]string{model.Name, model.Version}
+		if seen[id] {
+			return nil, false
+		}
+		seen[id] = true
 		models = append(models, model)
 	}
 	sortModels(models)
 	return models, true
 }
 
-func decodeModel(obj map[string]any) (Model, bool) {
+func decodeModel(obj map[string]any, bounds int) (Model, bool) {
 	name, ok := requiredString(obj, "model")
 	if !ok {
 		return Model{}, false
@@ -165,6 +195,14 @@ func decodeModel(obj map[string]any) (Model, bool) {
 	if !ok {
 		return Model{}, false
 	}
+	buckets, ok := optionalBuckets(obj, "inference_request_seconds_bucket", bounds)
+	if !ok {
+		return Model{}, false
+	}
+	load, ok := optionalSeconds(obj, "inference_model_load_seconds")
+	if !ok {
+		return Model{}, false
+	}
 	return Model{
 		Name:            name,
 		Version:         version,
@@ -179,6 +217,8 @@ func decodeModel(obj map[string]any) (Model, bool) {
 		QueueDuration:   queue,
 		ComputeDuration: compute,
 		ModelReady:      ready,
+		Buckets:         buckets,
+		LoadTime:        load,
 	}, true
 }
 
@@ -278,6 +318,73 @@ func optionalString(obj map[string]any, key string) (string, bool) {
 	return text, true
 }
 
+func optionalUint(obj map[string]any, key string) (uint64, bool) {
+	v, present := obj[key]
+	if !present {
+		return 0, true
+	}
+	return uintFrom(v)
+}
+
+// optionalSeconds reads a duration in seconds of at most one year.
+func optionalSeconds(obj map[string]any, key string) (time.Duration, bool) {
+	v, present := obj[key]
+	if !present {
+		return 0, true
+	}
+	seconds, ok := floatFrom(v)
+	if !ok || seconds < 0 || seconds > 365*24*3600 {
+		return 0, false
+	}
+	return time.Duration(seconds * float64(time.Second)), true
+}
+
+// optionalBounds reads positive numbers in rising order.
+func optionalBounds(obj map[string]any, key string) ([]float64, bool) {
+	v, present := obj[key]
+	if !present {
+		return nil, true
+	}
+	items, ok := v.([]any)
+	if !ok || len(items) > boundLimit {
+		return nil, false
+	}
+	out := make([]float64, 0, len(items))
+	last := 0.0
+	for _, item := range items {
+		bound, boundOK := floatFrom(item)
+		if !boundOK || bound <= last {
+			return nil, false
+		}
+		out = append(out, bound)
+		last = bound
+	}
+	return out, true
+}
+
+// optionalBuckets reads cumulative counts: one for each bound, and then the total.
+func optionalBuckets(obj map[string]any, key string, bounds int) ([]uint64, bool) {
+	v, present := obj[key]
+	if !present {
+		return nil, true
+	}
+	items, ok := v.([]any)
+	if !ok || bounds == 0 || len(items) != bounds+1 {
+		return nil, false
+	}
+	out := make([]uint64, 0, len(items))
+	last := uint64(0)
+	for _, item := range items {
+		n, countOK := uintFrom(item)
+		if !countOK || n < last {
+			return nil, false
+		}
+		out = append(out, n)
+		last = n
+	}
+	return out, true
+}
+
 func requiredString(obj map[string]any, key string) (string, bool) {
 	v, present := obj[key]
 	if !present {
@@ -313,6 +420,16 @@ func uintFrom(v any) (uint64, bool) {
 		return 0, false
 	}
 	return value, true
+}
+
+func floatFrom(v any) (float64, bool) {
+	number, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	// A number that is too large for a float64 is an error here.
+	value, err := number.Float64()
+	return value, err == nil
 }
 
 func stringFrom(v any) (string, bool) {

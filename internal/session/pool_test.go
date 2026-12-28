@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"unsafe"
@@ -23,9 +24,10 @@ func TestSizeClasses(t *testing.T) {
 		{n: size4KiB, class: size4KiB},
 		{n: size4KiB + 1, class: size64KiB},
 		{n: size64KiB, class: size64KiB},
-		{n: size64KiB + 1, class: size1MiB},
-		{n: size1MiB, class: size1MiB},
-		{n: size1MiB + 1, class: DefaultCeiling},
+		{n: size64KiB + 1, class: 2 * size64KiB},
+		{n: 1 << 20, class: 1 << 20},
+		{n: 1<<20 + 1, class: 2 << 20},
+		{n: 16<<20 + 1, class: DefaultCeiling},
 		{n: DefaultCeiling, class: DefaultCeiling},
 	}
 	for _, check := range checks {
@@ -34,6 +36,24 @@ func TestSizeClasses(t *testing.T) {
 			t.Fatalf("Get(%d) cap=%d pooled=%v, want cap %d", check.n, cap(buf.Data), buf.Pooled, check.class)
 		}
 	}
+
+	t.Run("less than twice the tensor", func(t *testing.T) {
+		t.Parallel()
+		for _, ceiling := range []int{DefaultCeiling, size4KiB, size64KiB, size64KiB + 1, 3 << 20, 100 << 20, math.MaxInt} {
+			classes := classesFor(ceiling)
+			for i := 1; i < len(classes); i++ {
+				if classes[i].size <= classes[i-1].size {
+					t.Fatalf("ceiling %d: class %d is %d after %d", ceiling, i, classes[i].size, classes[i-1].size)
+				}
+				if below := classes[i-1].size; below >= size64KiB && classes[i].size/2 > below {
+					t.Fatalf("ceiling %d: no class between %d and %d", ceiling, below, classes[i].size)
+				}
+			}
+			if last := classes[len(classes)-1].size; last != ceiling {
+				t.Fatalf("ceiling %d: the last class is %d", ceiling, last)
+			}
+		}
+	})
 
 	t.Run("ceiling between fixed classes", func(t *testing.T) {
 		t.Parallel()
@@ -46,7 +66,7 @@ func TestSizeClasses(t *testing.T) {
 		if cap(large.Data) != 5000 {
 			t.Fatalf("cap %d", cap(large.Data))
 		}
-		if mid.classBySize(size64KiB) != nil || mid.classBySize(size1MiB) != nil {
+		if mid.classBySize(size64KiB) != nil {
 			t.Fatal("a fixed class larger than the ceiling is in use")
 		}
 	})
@@ -68,7 +88,7 @@ func TestCeiling(t *testing.T) {
 	t.Run("100 bytes", func(t *testing.T) {
 		t.Parallel()
 		small := mustPool(t, 100)
-		if small.classBySize(size4KiB) != nil || small.classBySize(size64KiB) != nil || small.classBySize(size1MiB) != nil {
+		if small.classBySize(size4KiB) != nil || small.classBySize(size64KiB) != nil {
 			t.Fatal("fixed class larger than 100 bytes is in use")
 		}
 		got := mustGet(t, small, 100)
@@ -145,7 +165,7 @@ func TestIdleLimit(t *testing.T) {
 			t.Fatalf("after put %d, idle %d", i+1, got)
 		}
 	}
-	if p.idleCount(size64KiB) != 0 || p.idleCount(size1MiB) != 0 || p.idleCount(DefaultCeiling) != 0 {
+	if p.idleCount(size64KiB) != 0 || p.idleCount(1<<20) != 0 || p.idleCount(DefaultCeiling) != 0 {
 		t.Fatal("another class gained an idle buffer")
 	}
 
@@ -279,4 +299,26 @@ func mustGet(t *testing.T, p *Pool, n int) Buffer {
 
 func slicePtr(b []byte) uintptr {
 	return uintptr(unsafe.Pointer(unsafe.SliceData(b)))
+}
+
+// BenchmarkPoolParallelRuns takes the buffers of four runs at the same time, each for one 1.3 MiB tensor.
+func BenchmarkPoolParallelRuns(b *testing.B) {
+	p, err := NewPool(DefaultCeiling)
+	if err != nil {
+		b.Fatal(err)
+	}
+	tensor := make([]byte, 1300<<10)
+	var bufs [4]Buffer
+	b.ReportAllocs()
+	for b.Loop() {
+		for i := range bufs {
+			if bufs[i], err = p.Get(len(tensor), nil); err != nil {
+				b.Fatal(err)
+			}
+			copy(bufs[i].Data, tensor)
+		}
+		for _, buf := range bufs {
+			p.Put(buf)
+		}
+	}
 }

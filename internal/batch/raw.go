@@ -73,15 +73,20 @@ func DecodeRaw(sig Signature, body []byte) (*Request, error) {
 		}
 		shape[variable] = int64(len(body)) / unit
 	}
-	if err := CheckData(spec.Datatype, shape, body); err != nil {
+	if err := CheckInput(spec.Datatype, shape, body); err != nil {
 		return nil, invalidf("input %q: %v", spec.Name, err)
+	}
+	inputs := []Tensor{{Name: spec.Name, Datatype: spec.Datatype, Shape: shape, Data: body[:len(body):len(body)]}}
+	if err := CheckTextElements(inputs); err != nil {
+		return nil, err
 	}
 	outputs := make([]RequestedOutput, len(sig.Outputs))
 	for i, o := range sig.Outputs {
 		outputs[i] = RequestedOutput{Name: o.Name, Datatype: o.Datatype, Binary: true}
 	}
 	return &Request{
-		Inputs:  []Tensor{{Name: spec.Name, Datatype: spec.Datatype, Shape: shape, Data: body[:len(body):len(body)]}},
-		Outputs: outputs,
+		Revision: sig.Revision,
+		Inputs:   inputs,
+		Outputs:  outputs,
 	}, nil
 }

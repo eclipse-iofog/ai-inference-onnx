@@ -19,7 +19,7 @@ type Pool interface {
 	Put(b []byte)
 }
 
-// Slot runs one batch on a version's single execution slot.
+// Slot runs one batch on one of a version's execution slots. With more than one, it is called from several goroutines at once.
 // inputs are in model order. A one-request batch passes that caller's tensors unchanged.
 // release returns the memory behind outputs and may be nil. The batcher calls it once, after it has read the outputs.
 type Slot func(ctx context.Context, inputs []Tensor) (outputs []Tensor, release func(), err error)
@@ -40,7 +40,9 @@ type Config struct {
 	MaxBatchSize int
 	// Delay is the recorded queue delay. Zero starts no timer.
 	Delay time.Duration
-	// Capacity is how many requests may wait. The batch inside the slot is not counted.
+	// Runs is how many batches may run at a time. Zero is one.
+	Runs int
+	// Capacity is how many requests may wait. A batch that runs is not counted.
 	Capacity int
 	// Admit is the call gate. It returns nil when a run may proceed. A nil function always admits.
 	Admit func() error
@@ -60,7 +62,7 @@ type Config struct {
 }
 
 // Batcher is the queue of one model version.
-// It stacks compatible waiting requests on axis 0 and calls the slot one batch at a time.
+// It stacks compatible waiting requests on axis 0 and calls the slot for up to Config.Runs batches at a time.
 type Batcher struct {
 	cfg  Config
 	wake chan struct{}
@@ -68,6 +70,7 @@ type Batcher struct {
 	mu       sync.Mutex
 	queue    []*waiter
 	draining bool
+	running  int
 }
 
 // Reply is the outputs of one caller.
@@ -105,6 +108,7 @@ type outcome struct {
 var (
 	errNoSlot     = errors.New("batcher needs a slot function")
 	errNoPool     = errors.New("batcher needs a buffer pool")
+	errRuns       = errors.New("parallel runs must not be negative")
 	errCapacity   = errors.New("queue capacity must be at least 1")
 	errBatchSize  = errors.New("max batch size must not be negative")
 	errDelay      = errors.New("queue delay must not be negative")
@@ -118,6 +122,8 @@ func New(cfg Config) (*Batcher, error) {
 		return nil, errNoSlot
 	case cfg.Pool == nil:
 		return nil, errNoPool
+	case cfg.Runs < 0:
+		return nil, errRuns
 	case cfg.Capacity < 1:
 		return nil, errCapacity
 	case cfg.MaxBatchSize < 0:
@@ -126,6 +132,7 @@ func New(cfg Config) (*Batcher, error) {
 		return nil, errDelay
 	default:
 	}
+	cfg.Runs = max(cfg.Runs, 1)
 	if cfg.Clock == nil {
 		cfg.Clock = SystemClock()
 	}
@@ -165,10 +172,7 @@ func (b *Batcher) Infer(ctx context.Context, req *Request) (*Reply, error) {
 	b.queue = append(b.queue, w)
 	b.publishPending()
 	b.signal()
-	if !b.draining {
-		b.draining = true
-		go b.drain()
-	}
+	b.startDrain()
 	b.mu.Unlock()
 
 	return b.wait(w, queueTimeout(req.Parameters.Timeout))
@@ -263,7 +267,17 @@ func (b *Batcher) signal() {
 	}
 }
 
-// drain runs batches until the queue is empty. Only one drain runs at a time, so the slot is never called twice at once.
+// startDrain forms the next batches when requests wait and a run may start. The caller holds mu.
+func (b *Batcher) startDrain() {
+	if b.draining || len(b.queue) == 0 || b.running >= b.cfg.Runs {
+		return
+	}
+	b.draining = true
+	go b.drain()
+}
+
+// drain starts batches until the queue is empty or every run is taken. Only one drain is active at a time.
+// While every run is taken, no batch is formed, so waiting requests can still join one.
 func (b *Batcher) drain() {
 	for {
 		b.mu.Lock()
@@ -271,7 +285,7 @@ func (b *Batcher) drain() {
 		case <-b.wake:
 		default:
 		}
-		if len(b.queue) == 0 {
+		if len(b.queue) == 0 || b.running >= b.cfg.Runs {
 			b.draining = false
 			b.mu.Unlock()
 			return
@@ -293,8 +307,15 @@ func (b *Batcher) drain() {
 		}
 		b.queue = slices.Delete(b.queue, 0, n)
 		b.publishPending()
+		b.running++
 		b.mu.Unlock()
-		b.run(batch)
+		go func() {
+			b.run(batch)
+			b.mu.Lock()
+			b.running--
+			b.startDrain()
+			b.mu.Unlock()
+		}()
 	}
 }
 
@@ -346,6 +367,21 @@ func (b *Batcher) run(batch []*waiter) {
 		}
 		return
 	}
+	live := b.dropCanceled(batch)
+	if len(live) > 1 {
+		if b.runStacked(live) {
+			return
+		}
+		live = b.dropCanceled(live)
+	}
+	for len(live) > 0 {
+		b.runAlone(live[0])
+		live = b.dropCanceled(live[1:])
+	}
+}
+
+// dropCanceled answers the callers that are gone and returns the others.
+func (b *Batcher) dropCanceled(batch []*waiter) []*waiter {
 	var skipped []*waiter
 	live := make([]*waiter, 0, len(batch))
 	for _, w := range batch {
@@ -361,12 +397,7 @@ func (b *Batcher) run(batch []*waiter) {
 			w.done <- outcome{err: w.ctx.Err()}
 		}
 	}
-	if len(live) > 1 && b.runStacked(live) {
-		return
-	}
-	for _, w := range live {
-		b.runAlone(w)
-	}
+	return live
 }
 
 // runAlone passes one caller's tensors to the slot without a copy.
@@ -387,7 +418,8 @@ func (b *Batcher) runAlone(w *waiter) {
 }
 
 // runStacked concatenates the callers on axis 0 into pool buffers, runs once, and splits the outputs back.
-// It reports false, without calling the slot, when the pool cannot hold the stacked inputs.
+// It reports false when the callers must run alone: the pool cannot hold the stacked inputs, they have too many texts, or the run failed.
+// One bad request fails a whole stack, and only a run of its own shows which one it was.
 func (b *Batcher) runStacked(live []*waiter) bool {
 	inputs, buffers, ok := b.stack(live)
 	if !ok {
@@ -397,10 +429,7 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 	start := b.cfg.Clock.Now()
 	outputs, release, err := b.cfg.Slot(ctx, inputs)
 	stop()
-	for _, buf := range buffers {
-		b.cfg.Pool.Put(buf)
-	}
-	b.logRun(start, live, err)
+	b.putAll(buffers)
 	var responses []*Reply
 	if err == nil {
 		responses, err = b.split(live, outputs)
@@ -409,6 +438,12 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 		release()
 	}
 	end := b.cfg.Clock.Now()
+	if Status(err).ErrorKind == errorKindRuntime {
+		b.logRetry(live, err)
+		b.recordRun(end.Sub(start))
+		return false
+	}
+	b.logRun(start, live, err)
 	b.recordEach(err == nil || failureRan(err), end.Sub(start), start, end, live, func(w *waiter) error {
 		if err == nil {
 			return nil
@@ -433,9 +468,13 @@ func (b *Batcher) runStacked(live []*waiter) bool {
 
 func (b *Batcher) stack(live []*waiter) ([]Tensor, [][]byte, bool) {
 	head := live[0]
-	var rows int64
+	var rows, texts int64
 	for _, w := range live {
 		rows += w.rows
+		texts += textElements(w.inputs)
+	}
+	if texts > maxTextElements {
+		return nil, nil, false
 	}
 	inputs := make([]Tensor, len(head.inputs))
 	buffers := make([][]byte, 0, len(head.inputs))
@@ -448,9 +487,7 @@ func (b *Batcher) stack(live []*waiter) ([]Tensor, [][]byte, bool) {
 		if size > 0 {
 			buf, err := b.cfg.Pool.Get(size)
 			if err != nil {
-				for _, got := range buffers {
-					b.cfg.Pool.Put(got)
-				}
+				b.putAll(buffers)
 				return nil, nil, false
 			}
 			buffers = append(buffers, buf)
@@ -464,6 +501,12 @@ func (b *Batcher) stack(live []*waiter) ([]Tensor, [][]byte, bool) {
 		inputs[i] = Tensor{Name: in.Name, Datatype: in.Datatype, Shape: shape, Data: data}
 	}
 	return inputs, buffers, true
+}
+
+func (b *Batcher) putAll(buffers [][]byte) {
+	for _, buf := range buffers {
+		b.cfg.Pool.Put(buf)
+	}
 }
 
 // split gives each caller its own rows of every output, copied into pool buffers.
@@ -533,6 +576,24 @@ func mergedContext(live []*waiter) (context.Context, func()) {
 		}
 		cancel()
 	}
+}
+
+// logRetry records a stacked run that failed and whose callers now run alone. Each of those runs has its own line.
+func (b *Batcher) logRetry(live []*waiter, err error) {
+	if b.cfg.Logger == nil {
+		return
+	}
+	attrs := []any{
+		"model", b.cfg.Key.Model,
+		"version", b.cfg.Key.Version,
+		"requests", len(live),
+	}
+	if ids := requestIDs(live); len(ids) > 0 {
+		attrs = append(attrs, "id", ids)
+	}
+	result := Status(err)
+	attrs = append(attrs, "error", result.Message, "error_kind", result.ErrorKind, "retry", "alone")
+	b.cfg.Logger.WarnContext(live[0].ctx, "batch", attrs...)
 }
 
 func (b *Batcher) logRun(start time.Time, ran []*waiter, err error) {

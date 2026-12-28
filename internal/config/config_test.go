@@ -3,8 +3,10 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +66,58 @@ func TestLoadMissingModelDirectory(t *testing.T) {
 	cfg := mustLoad(t)
 	if cfg.ModelsPath != missing {
 		t.Fatalf("models path %q", cfg.ModelsPath)
+	}
+}
+
+func TestModelReload(t *testing.T) {
+	for _, tc := range []struct{ file, env, want string }{
+		{"", "", ReloadLoadFirst},
+		{"modelReload: close-first\n", "", ReloadCloseFirst},
+		{"modelReload: close-first\n", "Load-First", ReloadLoadFirst},
+		{"", "keep", ""},
+	} {
+		t.Run(tc.file+tc.env, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", AuthDisabled)
+			t.Setenv("CONFIG_PATH", writeConfig(t, tc.file))
+			t.Setenv("MODEL_RELOAD", tc.env)
+			if tc.want == "" {
+				mustFail(t)
+				return
+			}
+			if cfg := mustLoad(t); cfg.ModelReload != tc.want {
+				t.Fatalf("model reload %q", cfg.ModelReload)
+			}
+		})
+	}
+}
+
+func TestParallelRuns(t *testing.T) {
+	for _, tc := range []struct {
+		file, env string
+		want      int
+	}{
+		{"", "", 0},
+		{"modelParallelRuns: 2\n", "", 2},
+		{"modelParallelRuns: 2\n", "1", 1},
+		{"modelParallelRuns: -1\n", "", -1},
+		{"", "many", -1},
+	} {
+		t.Run(tc.file+tc.env, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", AuthDisabled)
+			t.Setenv("CONFIG_PATH", writeConfig(t, tc.file))
+			if tc.env != "" {
+				t.Setenv("MODEL_PARALLEL_RUNS", tc.env)
+			}
+			if tc.want < 0 {
+				mustFail(t)
+				return
+			}
+			if cfg := mustLoad(t); cfg.ParallelRuns != tc.want {
+				t.Fatalf("parallel runs %d", cfg.ParallelRuns)
+			}
+		})
 	}
 }
 
@@ -913,6 +967,27 @@ func TestLoadNATSCAFile(t *testing.T) {
 	})
 }
 
+// TestLoadNATSCAPath checks that the variable of the platform is used only when the operator set no CA.
+func TestLoadNATSCAPath(t *testing.T) {
+	for name, tc := range map[string]struct{ file, env, platform, want string }{
+		"platform only":     {platform: " /platform ", want: "/platform"},
+		"file comes first":  {file: "/from-file", platform: "/platform", want: "/from-file"},
+		"env comes first":   {file: "/from-file", env: "/from-env", platform: "/platform", want: "/from-env"},
+		"blank is no value": {platform: "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", AuthDisabled)
+			t.Setenv("CONFIG_PATH", writeConfig(t, fmt.Sprintf("natsCAFile: %q\n", tc.file)))
+			t.Setenv("NATS_CA_FILE", tc.env)
+			t.Setenv("NATS_CA_PATH", tc.platform)
+			if cfg := mustLoad(t); cfg.NATSCAFile != tc.want {
+				t.Fatalf("ca %q, want %q", cfg.NATSCAFile, tc.want)
+			}
+		})
+	}
+}
+
 // TestLoadIgnoresFlags checks that process arguments are not a settings source.
 func TestLoadIgnoresFlags(t *testing.T) {
 	isolateEnv(t)
@@ -1106,14 +1181,17 @@ func isolateEnv(t *testing.T) {
 		"NATS_SERVER_URL",
 		"NATS_CREDS_PATH",
 		"NATS_CA_FILE",
+		"NATS_CA_PATH",
 		"TLS_ENABLED",
 		"TLS_CERT",
 		"TLS_KEY",
 		"TLS_CA",
 		"LOG_LEVEL",
+		"MODEL_RELOAD",
 		"INTRA_OP_THREADS",
 		"INTER_OP_THREADS",
 		"MAX_PAYLOAD_BYTES",
+		"MAX_INFLIGHT_BYTES",
 		"QUEUE_CAPACITY",
 		"BATCH_DELAY_US",
 		"METRICS_INTERVAL",
@@ -1215,5 +1293,51 @@ func assertRandomID(t *testing.T, id string) {
 	}
 	if len(raw) != 16 || hex.EncodeToString(raw) != id {
 		t.Fatalf("server id %q", id)
+	}
+}
+
+func TestMaxInflightBytes(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		env  map[string]string
+		want int
+		fail bool
+	}{
+		{name: "default", want: 128 << 20},
+		{name: "four payloads", env: map[string]string{"MAX_PAYLOAD_BYTES": "1000"}, want: 4000},
+		{name: "huge payload", env: map[string]string{"MAX_PAYLOAD_BYTES": strconv.Itoa(math.MaxInt)}, want: math.MaxInt / 4 * 4},
+		{name: "file", yaml: "maxInflightBytes: 700\n", want: 700},
+		{name: "environment over file", yaml: "maxInflightBytes: 700\n", env: map[string]string{"MAX_INFLIGHT_BYTES": "900"}, want: 900},
+		{name: "zero", env: map[string]string{"MAX_INFLIGHT_BYTES": "0"}, fail: true},
+		{name: "negative", yaml: "maxInflightBytes: -1\n", fail: true},
+		{name: "text", env: map[string]string{"MAX_INFLIGHT_BYTES": "many"}, fail: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AUTH_MODE", "disabled")
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tc.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CONFIG_PATH", path)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			cfg, err := Load()
+			if tc.fail {
+				if err == nil {
+					t.Fatal("the value was accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.MaxInflightBytes != tc.want {
+				t.Fatalf("max inflight bytes %d, want %d", cfg.MaxInflightBytes, tc.want)
+			}
+		})
 	}
 }

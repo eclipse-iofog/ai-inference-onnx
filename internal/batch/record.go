@@ -90,6 +90,19 @@ func (b *Batcher) refuseWaiter(w *waiter, err error) {
 	b.recordEach(false, 0, time.Time{}, b.cfg.Clock.Now(), []*waiter{w}, func(*waiter) error { return err }, false)
 }
 
+// recordRun counts a run that answered no caller.
+func (b *Batcher) recordRun(compute time.Duration) {
+	if b.cfg.Recorder == nil {
+		return
+	}
+	b.cfg.Recorder.Record(metrics.Execution{
+		Model:   b.cfg.Key.Model,
+		Version: b.cfg.Key.Version,
+		Ran:     true,
+		Compute: compute,
+	})
+}
+
 func (b *Batcher) recordEach(ran bool, compute time.Duration, runStart, end time.Time, waiters []*waiter, errFor func(*waiter) error, duringRun bool) {
 	if b == nil || b.cfg.Recorder == nil || len(waiters) == 0 {
 		return
@@ -207,7 +220,7 @@ func failureReason(err error, duringRun bool) (metrics.Reason, bool) {
 		switch classified.Kind {
 		case KindNotFound:
 			return "", false
-		case KindQueueFull, KindQueueTimeout:
+		case KindQueueFull, KindQueueTimeout, KindBusy, KindSlowBody:
 			return metrics.ReasonRejected, true
 		case KindRuntime:
 			return metrics.ReasonBackend, true

@@ -7,6 +7,7 @@
 // A NATS server that cannot be reached is retried in the background and does not stop the process.
 // Invalid settings or an unusable Edgelet signing key stop the process before it listens.
 // When the runtime library is available, model sessions start from the model and knowledge directories.
+// The ports open first. A call to a model that is still loading is refused, and the other models already serve.
 // A signal stops listeners, closes those sessions, and then releases the runtime.
 // The process writes one JSON log to standard output.
 // After settings load, each line names this process and its server id.
@@ -29,6 +30,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/auth"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/buildinfo"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/config"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/grpcapi"
@@ -42,7 +44,9 @@ var _ httpapi.Catalog = (*modelRuntime)(nil)
 const (
 	// headerTimeout bounds how long a connection may sit before sending headers.
 	headerTimeout = 10 * time.Second
-	// stopTimeout bounds how long in-flight health checks may finish after a signal.
+	// idleTimeout is how long an HTTP connection without requests stays open.
+	idleTimeout = 120 * time.Second
+	// stopTimeout bounds how long open calls may finish after a signal.
 	stopTimeout = 5 * time.Second
 )
 
@@ -72,7 +76,9 @@ func run() int {
 
 	// notes receives a copy of the model list after a state is stored.
 	notes := make(chan []metrics.ModelState, 16)
-	models := startModels(cfg, logger, notes)
+	models := listModels(cfg, logger, notes)
+	// budget counts the request bytes of REST, gRPC and NATS together.
+	budget := batch.NewBudget(cfg.MaxInflightBytes)
 	api := httpapi.New(checker, models.ready)
 	api.SetIdentity(cfg.ServerID, buildinfo.Version)
 	api.SetRuntime(models.executionProviders(), models.runtimeVersion())
@@ -81,11 +87,14 @@ func run() int {
 		Catalog:         models,
 		Runner:          models,
 		MaxPayloadBytes: cfg.MaxPayloadBytes,
+		Budget:          budget,
 		Logger:          logger,
 	})
 	httpServer := &http.Server{
 		Handler:           api,
 		ReadHeaderTimeout: headerTimeout,
+		ReadTimeout:       batch.BodyGrace,
+		IdleTimeout:       idleTimeout,
 		ErrorLog:          httpErrorLog(logger),
 	}
 	grpcServer := newGRPCServer(checker, models.ready, tlsConfig)
@@ -96,6 +105,7 @@ func run() int {
 		Catalog:         models,
 		Runner:          models,
 		MaxPayloadBytes: cfg.MaxPayloadBytes,
+		Budget:          budget,
 		Logger:          logger,
 	})
 
@@ -103,9 +113,13 @@ func run() int {
 	// The metrics listener and the snapshot read it.
 	registry := metrics.New()
 	models.useRegistry(registry)
+	registry.SetQueueCapacity(cfg.QueueCapacity)
+	registry.WatchBytes(budget.Used, cfg.MaxInflightBytes)
 	metricsServer := &http.Server{
 		Handler:           newMetricsHandler(registry),
 		ReadHeaderTimeout: headerTimeout,
+		ReadTimeout:       batch.BodyGrace,
+		IdleTimeout:       idleTimeout,
 		ErrorLog:          httpErrorLog(logger),
 	}
 
@@ -145,7 +159,7 @@ func run() int {
 		Notes:  notes,
 		Logger: logger,
 	}).Run(snapCtx)
-	bus := startNATS(natsCtx, cfg, models, logger)
+	bus := startNATS(natsCtx, cfg, models, budget, logger)
 	leaf.Store(bus)
 	stopAll := func() int {
 		cancelSnap()
@@ -164,6 +178,7 @@ func run() int {
 	go func() {
 		errCh <- serveMetrics(metricsServer, metricsLn)
 	}()
+	models.load()
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
@@ -253,11 +268,18 @@ func serveGRPC(server *grpcapi.Server, ln net.Listener) error {
 	return err
 }
 
+// stop closes the three listeners together, so open calls on all of them share stopTimeout.
 func stop(httpServer *http.Server, metricsServer *http.Server, grpcServer *grpcapi.Server) error {
-	grpcServer.GracefulStop()
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
-	return errors.Join(shutdownServer(ctx, "http", httpServer), shutdownServer(ctx, "metrics", metricsServer))
+	grpcDone := make(chan struct{})
+	go func() {
+		defer close(grpcDone)
+		grpcServer.Shutdown(ctx)
+	}()
+	err := errors.Join(shutdownServer(ctx, "http", httpServer), shutdownServer(ctx, "metrics", metricsServer))
+	<-grpcDone
+	return err
 }
 
 func shutdownServer(ctx context.Context, name string, server *http.Server) error {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -16,6 +17,9 @@ import (
 const (
 	headerContentLength = "Inference-Header-Content-Length"
 	payloadTooLarge     = "request body is larger than the payload limit"
+	// bodyStep is how many bytes are reserved at a time for a body that does not state its length.
+	bodyStep = int64(1 << 20)
+
 	headerLengthInvalid = "Inference-Header-Content-Length must be a non-negative integer"
 )
 
@@ -35,6 +39,9 @@ type InferConfig struct {
 	// MaxPayloadBytes is the largest infer body that is read.
 	// A larger body is rejected and is not submitted.
 	MaxPayloadBytes int
+	// Budget counts the bytes of every request that is being served. A request that does not fit is 503.
+	// Nil has no limit.
+	Budget *batch.Budget
 	// Logger records infer outcomes. A nil logger records nothing.
 	// Success is debug. A rejected caller is warn. A run that did not finish is error.
 	// The line names the transport, model, version, request id, status, and duration.
@@ -52,6 +59,7 @@ func (s *Server) RegisterInfer(cfg InferConfig) {
 	}
 	s.runner = cfg.Runner
 	s.payload = cfg.MaxPayloadBytes
+	s.budget = cfg.Budget
 	s.logger = cfg.Logger
 	s.mux.HandleFunc("/v2/models/{name}/infer", s.handleInfer)
 	s.mux.HandleFunc("/v2/models/{name}/versions/{version}/infer", s.handleInfer)
@@ -75,7 +83,12 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, err)
 		return
 	}
-	body, err := readPayload(r, s.payload)
+	hold := s.budget.Hold()
+	defer hold.Release()
+	body, err := readPayload(w, r, s.payload, hold)
+	if errors.Is(err, batch.ErrBusy) {
+		discardPayload(w, r, s.payload)
+	}
 	if err != nil {
 		batch.NoteFailure(s.runner, dir.Name, chosen.Version, err)
 		s.logInfer(r.Context(), name, logged, "", started, err)
@@ -89,7 +102,7 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, err)
 		return
 	}
-	req, err := batch.DecodeHTTP(chosen.Signature, body, header)
+	req, err := batch.DecodeHeld(chosen.Signature, body, header, hold)
 	if err != nil {
 		batch.NoteFailure(s.runner, dir.Name, chosen.Version, err)
 		s.logInfer(r.Context(), name, logged, "", started, err)
@@ -164,24 +177,104 @@ func responseOutputs(req *batch.Request, reply *batch.Reply) ([]batch.ResponseOu
 	return outputs, nil
 }
 
-func readPayload(r *http.Request, ceiling int) ([]byte, error) {
-	if ceiling < 0 {
-		ceiling = 0
-	}
-	if r.ContentLength > int64(ceiling) {
+// readPayload reads the body and reserves its bytes in hold before they are read.
+// A body that states its length is refused before the first byte when it does not fit.
+func readPayload(w http.ResponseWriter, r *http.Request, ceiling int, hold *batch.Hold) ([]byte, error) {
+	limit := int64(max(ceiling, 0))
+	if r.ContentLength > limit {
 		return nil, &batch.InvalidError{Reason: payloadTooLarge}
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, int64(ceiling)+1))
-	if err != nil {
+	size := r.ContentLength
+	if size < 0 {
+		size = min(bodyStep, limit)
+	}
+	if err := hold.Grow(size); err != nil {
+		return nil, err
+	}
+	body := make([]byte, 0, size)
+	in := timedBody{body: r.Body, conn: http.NewResponseController(w), started: time.Now()}
+	for {
+		if len(body) == cap(body) {
+			if r.ContentLength >= 0 {
+				in.done()
+				return body, nil
+			}
+			// One byte past the limit is enough to know that the body is too large.
+			more := min(int64(cap(body))+max(bodyStep, int64(cap(body))/4), limit+1)
+			if int64(len(body)) > limit {
+				return nil, &batch.InvalidError{Reason: payloadTooLarge}
+			}
+			if err := hold.Grow(more); err != nil {
+				return nil, err
+			}
+			body = append(make([]byte, 0, more), body...)
+		}
+		n, err := in.Read(body[len(body):cap(body)])
+		body = body[:len(body)+n]
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if int64(len(body)) > limit {
+				return nil, &batch.InvalidError{Reason: payloadTooLarge}
+			}
+			in.done()
+			return body, nil
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, batch.ErrSlowBody
+		}
 		if cerr := r.Context().Err(); cerr != nil {
 			return nil, cerr
 		}
 		return nil, fmt.Errorf("read infer body: %w", err)
 	}
-	if len(body) > ceiling {
-		return nil, &batch.InvalidError{Reason: payloadTooLarge}
+}
+
+// discardPayload reads the rest of a refused body and keeps none of it.
+// Many clients write the whole body before they read the answer, and would see a closed connection instead of the 503.
+// A client that asks before it sends the body gets the answer at once.
+func discardPayload(w http.ResponseWriter, r *http.Request, ceiling int) {
+	if r.Header.Get("Expect") != "" {
+		return
 	}
-	return body, nil
+	in := timedBody{body: r.Body, conn: http.NewResponseController(w), started: time.Now()}
+	if _, err := io.Copy(io.Discard, io.LimitReader(&in, int64(max(ceiling, 0)))); err == nil {
+		in.done()
+	}
+}
+
+// timedBody reads a request body and moves the connection's read deadline as bytes arrive.
+type timedBody struct {
+	body     io.Reader
+	conn     *http.ResponseController
+	started  time.Time
+	received int64
+}
+
+// deadline is when the next bytes must have arrived. A body may not pause for longer than batch.BodyGrace,
+// and it may not take longer in total than batch.BodyTime allows for the bytes received so far.
+func (b *timedBody) deadline(now time.Time) time.Time {
+	total := b.started.Add(batch.BodyTime(b.received))
+	if pause := now.Add(batch.BodyGrace); pause.Before(total) {
+		return pause
+	}
+	return total
+}
+
+// Read sets the deadline and then reads.
+func (b *timedBody) Read(p []byte) (int, error) {
+	// A connection without deadlines is read without one.
+	_ = b.conn.SetReadDeadline(b.deadline(time.Now()))
+	n, err := b.body.Read(p)
+	b.received += int64(n)
+	return n, err
+}
+
+// done removes the deadline of a body that has arrived, so a long run does not lose its connection.
+// After a failed read the deadline stays, and the server does not wait for the rest of the body.
+func (b *timedBody) done() {
+	_ = b.conn.SetReadDeadline(time.Time{})
 }
 
 func inferenceHeaderLength(r *http.Request) (int64, error) {
@@ -203,10 +296,16 @@ func writeInfer(w http.ResponseWriter, encoded batch.Encoded) {
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(encoded.Body)))
+	// The caller must take the reply in time, because the bytes of its request are held until then.
+	conn := http.NewResponseController(w)
+	_ = conn.SetWriteDeadline(time.Now().Add(batch.BodyTime(int64(len(encoded.Body)))))
+	defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(encoded.Body); err != nil {
 		return
 	}
+	_ = conn.Flush()
 }
 
 func (s *Server) logInfer(ctx context.Context, name, version, id string, started time.Time, err error) {

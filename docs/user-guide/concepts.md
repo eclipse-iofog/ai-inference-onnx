@@ -32,10 +32,12 @@ The engine reads the signature from the `.onnx` file: each input and output has 
 | State | Meaning | Infer |
 |---|---|---|
 | `READY` | A session is open and the model can run | The call runs |
-| `LOADING` | A session is opening, including during a reload | 503. Retry |
-| `UNAVAILABLE` | The directory is known and cannot run | 400. The repository index carries the `reason` |
+| `LOADING` | The model waits for its session, at the start or during a reload that closes the old model first | 503 with `model is loading`. Retry |
+| `UNAVAILABLE` | The directory is known and cannot run | 503 with the load reason. Retrying helps only after the model is fixed. The repository index carries the same `reason` |
 
 There is no `UNLOADING` state.
+
+At the start, the engine lists every model, opens the ports, and then loads the models one after another. A model that is `READY` serves while the others load.
 
 Server live means the process can answer. `GET /v2/health/live` is that check. It stays open in every authentication mode. Server ready means at least one ONNX model is `READY`. `GET /v2/health/ready` is that check. A directory with no ONNX file is `UNAVAILABLE` and does not clear server ready while another model is `READY`. When the only model is `LOADING` or `UNAVAILABLE`, server ready is false.
 
@@ -45,7 +47,7 @@ A model may name knowledge items in a text file called `knowledge`. The model st
 
 ## What a request is
 
-An infer call names the model, and optionally the version, and sends one tensor per model input. The client sends the full shape, including the leading dimension. The server runs one batch at a time for each model version. Requests that can share a batch wait on one queue. [How a request is scheduled](schedule.md) is that queue.
+An infer call names the model, and optionally the version, and sends one tensor per model input. The client sends the full shape, including the leading dimension. The server runs several batches of a model version at the same time on the CPU, and one at a time on an accelerator. Requests that can share a batch wait on one queue. [How a request is scheduled](schedule.md) is that queue.
 
 `sequence_id`, `sequence_start`, and `sequence_end` are rejected. There is no sequence batcher. Running those requests as stateless calls would return the wrong result.
 

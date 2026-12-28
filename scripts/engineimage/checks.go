@@ -51,6 +51,11 @@ func copyAddModel(root string) (modelCopy, error) {
 	return modelCopy{root: dir, file: file, onnx: data}, nil
 }
 
+// restore writes the model file again after it was deleted.
+func (m modelCopy) restore() error {
+	return os.WriteFile(m.file, m.onnx, 0o644) // #nosec G306 -- the container user reads this bind-mounted model
+}
+
 // replace writes contents over the model file so the directory watcher sees a new file.
 func (m modelCopy) replace(contents []byte) error {
 	before, err := fileID(m.file)
@@ -176,6 +181,7 @@ func checkChain(ctr *container) error {
 type logLine struct {
 	Level     string   `json:"level"`
 	Msg       string   `json:"msg"`
+	State     string   `json:"state"`
 	Providers []string `json:"providers"`
 }
 
@@ -247,15 +253,19 @@ func checkRejections(ctr *container) error {
 }
 
 // checkReload rewrites the model while infer calls are in flight.
-// At least one response in the next 45 seconds is the loading sentence.
-// A full queue does not count. After the model is ready again, ones plus twos is threes.
+// The engine loads the new file while the old one serves, so no call may be refused.
+// A full queue does not count. After the switch, ones plus twos is threes.
 func checkReload(ctr *container, model modelCopy) error {
+	loaded, err := readyLines(ctr)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	var wg sync.WaitGroup
-	var saw atomic.Bool
-	var full atomic.Int64
+	defer wg.Wait()
+	defer cancel()
 	var okCount atomic.Int64
+	refused := make(chan string, 1)
 	client := &http.Client{Timeout: 5 * time.Second}
 	body := []byte(addJSON("reload"))
 	url := ctr.base() + "/v2/models/add/infer"
@@ -265,45 +275,49 @@ func checkReload(ctr *container, model modelCopy) error {
 			defer wg.Done()
 			for ctx.Err() == nil {
 				status, text, err := postError(client, url, body)
-				if err != nil {
-					continue
-				}
 				switch {
+				case err != nil:
+					text = err.Error()
 				case status == http.StatusOK:
 					okCount.Add(1)
-				case status == http.StatusServiceUnavailable && text == loadingSentence:
-					saw.Store(true)
+					continue
 				case status == http.StatusServiceUnavailable && text == queueFullSentence:
-					full.Add(1)
+					continue
+				}
+				select {
+				case refused <- fmt.Sprintf("status %d: %s", status, text):
+				default:
 				}
 			}
 		}()
 	}
-	flow := time.Now().Add(10 * time.Second)
-	for okCount.Load() == 0 && time.Now().Before(flow) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if okCount.Load() == 0 {
-		cancel()
-		wg.Wait()
-		return errors.New("infer calls were not in flight before the rewrite")
+	if err := waitCalls(&okCount, 1); err != nil {
+		return fmt.Errorf("before the rewrite: %w", err)
 	}
 	if err := model.replace(model.onnx); err != nil {
-		cancel()
-		wg.Wait()
 		return err
 	}
-	deadline := time.Now().Add(loadingWait)
-	for !saw.Load() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	deadline := time.Now().Add(reloadWait)
+	for {
+		now, err := readyLines(ctr)
+		if err != nil {
+			return err
+		}
+		if now > loaded {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the new model was not loaded within %s", reloadWait)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	cancel()
-	wg.Wait()
-	if !saw.Load() {
-		return fmt.Errorf("loading response was not observed within %s (%d queue-full responses do not count)", loadingWait, full.Load())
+	if err := waitCalls(&okCount, okCount.Load()+1); err != nil {
+		return fmt.Errorf("after the switch: %w", err)
 	}
-	if err := waitIndex(ctr.base(), "READY", 45*time.Second); err != nil {
-		return err
+	select {
+	case text := <-refused:
+		return fmt.Errorf("an infer call failed while the model was replaced: %s", text)
+	default:
 	}
 	if err := restThrees(ctr.base(), "/v2/models/add/infer", "after-reload"); err != nil {
 		return fmt.Errorf("after reload: %w", err)
@@ -311,8 +325,45 @@ func checkReload(ctr *container, model modelCopy) error {
 	return nil
 }
 
+// waitCalls waits until want infer calls have succeeded.
+func waitCalls(okCount *atomic.Int64, want int64) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for okCount.Load() < want {
+		if time.Now().After(deadline) {
+			return errors.New("no infer call succeeded")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
+}
+
+// readyLines counts how often the engine logged that a model can serve.
+func readyLines(ctr *container) (int, error) {
+	lines, err := logLines(ctr.logs())
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, line := range lines {
+		if line.Msg == "model" && line.State == "READY" {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// checkGarbage replaces the model with a broken file, which leaves the old model serving, and then deletes the file.
 func checkGarbage(ctr *container, model modelCopy) error {
 	if err := model.replace([]byte("not-an-onnx-model")); err != nil {
+		return err
+	}
+	if err := waitReason(ctr.base(), 45*time.Second); err != nil {
+		return err
+	}
+	if err := restThrees(ctr.base(), "/v2/models/add/infer", "after-garbage"); err != nil {
+		return fmt.Errorf("the old model does not serve after a broken file: %w", err)
+	}
+	if err := os.Remove(model.file); err != nil {
 		return err
 	}
 	if err := waitIndex(ctr.base(), "UNAVAILABLE", 45*time.Second); err != nil {
@@ -336,6 +387,24 @@ func checkGarbage(ctr *container, model modelCopy) error {
 		return errors.New("container exited after the model became unavailable")
 	}
 	return nil
+}
+
+// waitReason waits until the index shows a model that serves and has a reason, which is the load error of its new file.
+func waitReason(base string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		row, err := indexState(base, "add")
+		if err == nil && row.State == "READY" && row.Reason != "" {
+			return nil
+		}
+		if err == nil && row.State != "READY" {
+			return fmt.Errorf("a broken file changed the index state to %s, reason %q", row.State, row.Reason)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the index has no reason for the broken file: %+v, %w", row, errors.Join(err, errors.New("timed out")))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func waitIndex(base, state string, timeout time.Duration) error {

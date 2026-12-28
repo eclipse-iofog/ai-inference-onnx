@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -55,9 +56,12 @@ func logStart(logger *slog.Logger, cfg config.Config) {
 		"tls", cfg.TLSEnabled,
 		"models_path", cfg.ModelsPath,
 		"knowledge_path", cfg.KnowledgePath,
+		"model_reload", cfg.ModelReload,
 		"queue_capacity", cfg.QueueCapacity,
 		"max_payload_bytes", cfg.MaxPayloadBytes,
+		"max_inflight_bytes", cfg.MaxInflightBytes,
 		"intra_op_threads", cfg.IntraOpThreads,
+		"model_parallel_runs", cfg.ParallelRuns,
 		"inter_op_threads", cfg.InterOpThreads,
 		"batch_delay_us", cfg.BatchDelayMicroseconds,
 		"metrics_interval", cfg.MetricsInterval.String(),
@@ -67,17 +71,31 @@ func logStart(logger *slog.Logger, cfg config.Config) {
 
 // logModelState records a model state that has already been stored.
 // Ready and the start of a load are info. Unavailable is warn and includes the load reason.
-func logModelState(logger *slog.Logger, name string, state session.State, models []session.CatalogModel) {
+// Ready with a reason is warn too: the new files could not be loaded and the old model still serves.
+func logModelState(logger *slog.Logger, name string, state session.State, models []session.CatalogModel, cores int) {
 	if logger == nil {
 		return
 	}
 	attrs := []any{"model", name, "state", string(state)}
-	if state == session.Unavailable {
-		if reason := modelReason(name, models); reason != "" {
+	reason := modelReason(name, models)
+	if state == session.Unavailable || (state == session.Ready && reason != "") {
+		if reason != "" {
 			attrs = append(attrs, "reason", reason)
 		}
 		logger.Warn("model", attrs...)
 		return
+	}
+	if runs, threads := modelRuns(name, models); state == session.Ready && runs > 0 {
+		attrs = append(attrs, "parallel_runs", runs, "intra_op_threads", threads)
+		if threads < 1 {
+			threads = cores
+		}
+		// The runs of one session share its threads: each run brings one of its own.
+		if busy := runs + threads - 1; cores > 0 && busy > cores {
+			attrs = append(attrs, "warning", fmt.Sprintf("%d threads can be busy at a time and this process may use %d cores", busy, cores))
+			logger.Warn("model", attrs...)
+			return
+		}
 	}
 	switch state {
 	case session.Ready, session.Loading:
@@ -85,9 +103,22 @@ func logModelState(logger *slog.Logger, name string, state session.State, models
 	}
 }
 
+// modelRuns returns the parallel runs and the intra-op threads of an open model. Every version of a model has the same.
+func modelRuns(name string, models []session.CatalogModel) (int, int) {
+	for _, model := range models {
+		if model.Name == name && len(model.Versions) > 0 {
+			return model.Versions[0].ParallelRuns, model.Versions[0].Threads
+		}
+	}
+	return 0, 0
+}
+
 func modelReason(name string, models []session.CatalogModel) string {
 	for _, model := range models {
 		if model.Name == name {
+			if model.Detail != "" {
+				return model.Detail
+			}
 			return model.Reason
 		}
 	}

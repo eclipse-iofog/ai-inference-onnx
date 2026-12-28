@@ -35,6 +35,8 @@ func TestSessions(t *testing.T) {
 	}
 
 	t.Run("committed", testCommitted)
+	t.Run("listed", testListed)
+	t.Run("caller reason", testCallerReason)
 	t.Run("batch", testBatch)
 	t.Run("inner dynamic", testInnerDynamic)
 	t.Run("knowledge", testKnowledge)
@@ -42,6 +44,8 @@ func TestSessions(t *testing.T) {
 	t.Run("vocab", testVocab)
 	t.Run("filename", testFilename)
 	t.Run("failed version", testFailedVersion)
+	t.Run("datatypes", testDatatypes)
+	t.Run("unsupported datatypes", testUnsupportedDatatypes)
 	t.Run("provider", testProvider)
 	t.Run("cuda provider", testCUDAProvider)
 	t.Run("slot", testSlot)
@@ -230,6 +234,73 @@ func testVocab(t *testing.T) {
 	ver := readyVersion(t, repo)
 	if !ver.Warmed || repo.sessionsOpen() != 1 {
 		t.Fatalf("version %+v sessions %d", ver, repo.sessionsOpen())
+	}
+}
+
+func testListed(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "add", "model.onnx"), committedModel(t))
+	writeFile(t, filepath.Join(root, "second", "model.onnx"), committedModel(t))
+	writeFile(t, filepath.Join(root, "empty", "notes.txt"), []byte("no model"))
+	pool, err := NewPool(DefaultCeiling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ModelsRoot: root, IntraOp: 1, InterOp: 1, Providers: []ort.Provider{{Name: ort.CPUExecutionProvider}}}
+	repo, err := List(cfg, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+	if got := findModel(t, repo, "add"); got.State != Loading || repo.sessionsOpen() != 0 {
+		t.Fatalf("listed %+v sessions %d", got, repo.sessionsOpen())
+	}
+	assertUnavailable(t, repo, "empty", "no ONNX model")
+
+	// A stop after the first model leaves the second one loading. The next pass loads it.
+	ctx, cancel := context.WithCancel(context.Background())
+	repo.OnState(func(name string, state State, _ []CatalogModel) {
+		if name == "add" && state == Ready {
+			cancel()
+		}
+	})
+	if err = repo.Sync(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped pass: %v", err)
+	}
+	if !repo.Admit("add", "").Proceed() {
+		t.Fatalf("add %+v", repo.Admit("add", ""))
+	}
+	if got := repo.Admit("second", ""); got.Status != StatusLoading {
+		t.Fatalf("second %+v", got)
+	}
+	// The files of a listed model are read when it is opened, not when it was listed.
+	writeFile(t, filepath.Join(root, "second", "config.pbtxt"), []byte("dynamic_batching { max_queue_delay_microseconds: 700 }\n"))
+	if err = repo.Sync(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := findModel(t, repo, "second"); got.State != Ready || got.QueueDelayMicroseconds != 700 {
+		t.Fatalf("second %+v", got)
+	}
+}
+
+func testCallerReason(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "bad", "model.onnx"), []byte("not an onnx model"))
+	repo := loadRoots(t, root, t.TempDir(), "")
+	model := repo.Catalog()[0]
+	if model.State != Unavailable || strings.Contains(model.Reason, root) || !strings.Contains(model.Reason, "bad/model.onnx") || !strings.Contains(model.Detail, root) {
+		t.Fatalf("reason %q detail %q", model.Reason, model.Detail)
+	}
+	cases := map[string]string{
+		"open /models/my model/a.onnx: denied":         "open my model/a.onnx: denied",
+		`cannot read "/data/x/w.bin"`:                  `cannot read "w.bin"`,
+		`cannot read "/real node/x/w.bin" or '/a b/v'`: `cannot read "w.bin" or 'v'`,
+		"/src/core/graph.cc:12 bad node a/b, 1/2 done": "graph.cc:12 bad node a/b, 1/2 done",
+	}
+	for in, want := range cases {
+		if got := callerReason(Config{ModelsRoot: "/models"}, errors.New(in)); got != want {
+			t.Errorf("%q became %q", in, got)
+		}
 	}
 }
 

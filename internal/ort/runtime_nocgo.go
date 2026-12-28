@@ -58,11 +58,21 @@ func (s *Session) Close() error {
 	return nil
 }
 
-// Tensor is a numeric tensor. Without the shared library, NewTensor never returns one.
+// Tensor is a numeric or a text tensor. Without the shared library, NewTensor never returns one.
 type Tensor struct{}
 
 // NewTensor reports that a tensor cannot be created.
 func NewTensor[T TensorElement](shape []int64, data []T) (*Tensor, error) {
+	return nil, errUnavailable
+}
+
+// NewRawTensor reports that a tensor cannot be created.
+func NewRawTensor(element ElementType, shape []int64, data []byte) (*Tensor, error) {
+	return nil, errUnavailable
+}
+
+// NewStringTensor reports that a tensor cannot be created.
+func NewStringTensor(shape []int64, data []string) (*Tensor, error) {
 	return nil, errUnavailable
 }
 
@@ -79,6 +89,11 @@ func (t *Tensor) Shape() []int64 {
 // ElementType reports an undefined element type.
 func (t *Tensor) ElementType() ElementType {
 	return ElementUndefined
+}
+
+// Strings reports that the tensor cannot be read.
+func (t *Tensor) Strings() ([]string, error) {
+	return nil, errUnavailable
 }
 
 // Bytes reports that the tensor cannot be read.

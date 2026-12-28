@@ -465,6 +465,57 @@ func TestRendezvousAbandonsAStalledUpload(t *testing.T) {
 	})
 }
 
+func TestRendezvousAbandonsASlowUpload(t *testing.T) {
+	u := startUpload(t, newManualClock())
+	total := batch.BodyTime(int64(len(u.suffix)))
+	for i := 0; time.Duration(i+1)*(uploadStall-time.Second) < total; i++ {
+		u.clock.Advance(uploadStall - time.Second)
+		wantAcked(t, sendSlice(t, u.client, u.subject, u.id, u.suffix[i:i+1]))
+	}
+	u.clock.Advance(uploadStall - time.Second)
+	u.wantAbandoned(t)
+	noResponders(t, u.client, u.subject)
+}
+
+func TestRendezvousCountsTheUpload(t *testing.T) {
+	url := startServer(t, 0)
+	doc, suffix := splitBinary(t, "counted")
+	size := int64(len(doc) + len(suffix))
+	budget := batch.NewBudget(int(size) + len(doc)*8)
+	runner := &fakeRunner{}
+	serveUntilCleanup(t, url, Config{Catalog: readyAdd(), Runner: runner, MaxPayloadBytes: 1 << 20, Budget: budget, After: newManualClock().After})
+	nc := connect(t, url)
+	header := rendezvousHeader(strconv.Itoa(len(suffix)))
+
+	other, err := budget.Reserve(int64(len(doc)*8 + 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := request(t, nc, "inference.v2.models.add.infer", header, doc)
+	wantStatus(t, refused, 503)
+	inline, inlineHeader := addBinaryBody("inline")
+	held, err := budget.Reserve(size - 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, request(t, nc, "inference.v2.models.add.infer", inlineHeader, inline), 503)
+	wantStatus(t, request(t, nc, "inference.v2.health.live", nil, nil), 200)
+	held.Release()
+	other.Release()
+
+	subject, id := accepted(t, request(t, nc, "inference.v2.models.add.infer", header, doc))
+	if budget.Used() != size {
+		t.Fatalf("an accepted upload counts %d bytes, want %d", budget.Used(), size)
+	}
+	sendSlice(t, nc, subject, id, suffix)
+	waitFor(t, "the upload to give its bytes back", func() bool { return budget.Used() == 0 })
+	if runner.calls.Load() != 1 {
+		t.Fatalf("runner called %d times", runner.calls.Load())
+	}
+	wantStatus(t, request(t, nc, "inference.v2.models.add.infer", inlineHeader, inline), 200)
+	waitFor(t, "the inline request to give its bytes back", func() bool { return budget.Used() == 0 })
+}
+
 func TestRendezvousRefusesABrokenSlice(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -522,8 +573,8 @@ func TestRendezvousRefusesAnExtraSliceAfterAnOverrun(t *testing.T) {
 
 func TestRendezvousRefusesASecondSliceInFlight(t *testing.T) {
 	clock := newManualClock()
-	// The first timer is armed for the header. The second is armed while the first slice is being taken.
-	clock.holdAt = 2
+	// Two timers are armed for the header. The third is armed while the first slice is being taken.
+	clock.holdAt = 3
 	u := startUpload(t, clock)
 
 	inbox := u.client.NewInbox()

@@ -27,6 +27,10 @@ const (
 	KindQueueTimeout
 	// KindUnimplemented is an operation this engine does not perform.
 	KindUnimplemented
+	// KindBusy is a request that does not fit in the bytes all callers may hold.
+	KindBusy
+	// KindSlowBody is a request whose body did not arrive in time.
+	KindSlowBody
 )
 
 const (
@@ -35,7 +39,12 @@ const (
 	deadlineText     = "call deadline elapsed"
 	canceledText     = "call was canceled"
 	runtimeText      = "model run failed"
+	busyText         = "server is busy with other requests"
+	slowBodyText     = "request body did not arrive in time"
 )
+
+// busyRetry is the Retry-After value, in seconds, of a request that did not fit.
+const busyRetry = 1
 
 // Error is a refused or failed infer call. Its text never contains tensor values.
 type Error struct {
@@ -58,6 +67,12 @@ var ErrQueueFull error = &Error{Kind: KindQueueFull, Reason: queueFullText}
 
 // ErrQueueTimeout is returned when a request's timeout parameter elapsed while it waited in the queue.
 var ErrQueueTimeout error = &Error{Kind: KindQueueTimeout, Reason: queueTimeoutText}
+
+// ErrBusy is returned when the request does not fit in the bytes all callers may hold.
+var ErrBusy error = &Error{Kind: KindBusy, Reason: busyText}
+
+// ErrSlowBody is returned when a request body did not arrive in time.
+var ErrSlowBody error = &Error{Kind: KindSlowBody, Reason: slowBodyText}
 
 // Loading returns the result for a model that is being loaded. reason is the text the repository recorded.
 func Loading(reason string) error {
@@ -107,6 +122,8 @@ const (
 	errorKindUnimplemented = "unimplemented"
 	errorKindRuntime       = "runtime"
 	errorKindMethod        = "method_not_allowed"
+	errorKindBusy          = "busy"
+	errorKindSlowBody      = "slow_body"
 )
 
 // Result is how one transport writes an infer outcome.
@@ -121,6 +138,8 @@ type Result struct {
 	Level slog.Level
 	// ErrorKind classifies a failed outcome for the log. It is empty on success.
 	ErrorKind string
+	// RetryAfter is the number of seconds after which the caller may try again. Zero means the result gives no time.
+	RetryAfter int
 }
 
 // Status maps an infer outcome to its HTTP and gRPC result. A nil error is success.
@@ -140,10 +159,16 @@ func Status(err error) Result {
 			return rejected(http.StatusServiceUnavailable, codes.Unavailable, e.Reason, errorKindLoading)
 		case KindQueueFull:
 			return rejected(http.StatusServiceUnavailable, codes.Unavailable, e.Reason, errorKindQueueFull)
+		case KindBusy:
+			result := rejected(http.StatusServiceUnavailable, codes.Unavailable, e.Reason, errorKindBusy)
+			result.RetryAfter = busyRetry
+			return result
+		case KindSlowBody:
+			return rejected(http.StatusRequestTimeout, codes.DeadlineExceeded, e.Reason, errorKindSlowBody)
 		case KindNotFound:
 			return rejected(http.StatusNotFound, codes.NotFound, e.Reason, errorKindNotFound)
 		case KindUnavailable:
-			return rejected(http.StatusBadRequest, codes.FailedPrecondition, e.Reason, errorKindUnavailable)
+			return rejected(http.StatusServiceUnavailable, codes.Unavailable, e.Reason, errorKindUnavailable)
 		case KindQueueTimeout:
 			return rejected(http.StatusGatewayTimeout, codes.DeadlineExceeded, e.Reason, errorKindQueueTimeout)
 		case KindUnimplemented:

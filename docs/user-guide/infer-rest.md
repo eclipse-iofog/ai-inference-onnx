@@ -51,16 +51,20 @@ The error body is `{"error":"..."}`. It does not echo token claims.
 | Status | Meaning | Retry the same body |
 |---|---|---|
 | 200 | The outputs are the result | The call finished |
-| 400 | The tensor, the parameter, the payload, a canceled call, or an `UNAVAILABLE` model | No, until the body or the model changes. A payload larger than `MAX_PAYLOAD_BYTES` says `request body is larger than the payload limit`. An `UNAVAILABLE` model returns its load reason |
+| 400 | The tensor, the parameter, the payload, or a canceled call | No, until the body changes. A payload larger than `MAX_PAYLOAD_BYTES` says `request body is larger than the payload limit` |
+| 400 | The model returned a NaN or an infinity, and JSON cannot carry it. The text says `ask for binary output` | Set `binary_data_output`. The input may be wrong, for example not scaled as the model expects |
 | 401 | The token is missing or invalid | No, until the credential is fixed |
 | 403 | The token is valid and its rule does not allow this call | No, until the rule allows `models/<name>/infer` |
 | 404 | The model or the version is unknown | No |
+| 408 | The body arrived too slowly (`request body did not arrive in time`) | Yes, on a faster connection |
 | 500 | The run did not finish. The text starts with `model run failed` | Read the text. The same tensor fails again when the runtime rejected it |
-| 503 | The model is `LOADING` (`model is loading`), or the queue is full (`request queue for this model is full`) | Yes |
+| 503 | The model is `LOADING` (`model is loading`), the queue is full (`request queue for this model is full`), or all callers together hold too many bytes (`server is busy with other requests`) | Yes |
+| 503 | The model was replaced by one with other inputs, outputs, or another version while the call waited (`model was replaced, send the request again`) | Yes, after you read the signature again |
+| 503 | The model is `UNAVAILABLE`. The text is the load reason | Only after the model is fixed |
 | 504 | The queue timeout elapsed (`request timeout elapsed while waiting in the queue`), or the call deadline elapsed | Yes, or send a larger `timeout` |
 
 gRPC reports the same outcomes with status codes. The map is in [Call infer on gRPC](infer-grpc.md). NATS reports them in the `Inference-Status` header.
 
-A 400 for an `UNAVAILABLE` model is a model problem, not a bad tensor. `POST /v2/repository/index` with `{}` shows `reason`. Fix the file, the `config.pbtxt`, the knowledge directory, or the execution provider. Calling infer again with the same body returns 400 until that reason clears.
+A 503 with a load reason is a model problem, not a bad tensor. `POST /v2/repository/index` with `{}` shows `reason`. Fix the file, the `config.pbtxt`, the knowledge directory, or the execution provider. Calling infer again returns 503 until that reason clears. The reason names a file without the path of the models directory. The log has the full path.
 
 The next page is [Send a binary tensor](binary-tensor.md).

@@ -12,16 +12,20 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/api/openinference/v2"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/auth"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
 )
 
 const (
@@ -46,12 +50,20 @@ type Server struct {
 	catalog    Catalog
 	runner     Runner
 	payload    int
+	budget     *batch.Budget
 	logger     *slog.Logger
 	tlsConfig  *tls.Config
 	name       string
 	version    string
 	providers  []string
 	ortVersion string
+
+	// replyTime is how long a caller may take to read a reply, for the bytes it has taken so far.
+	replyTime func(int64) time.Duration
+	// writeWait is how long one write to a connection may take.
+	writeWait time.Duration
+
+	listener atomic.Pointer[trackedListener]
 
 	once sync.Once
 	rpc  *grpc.Server
@@ -72,7 +84,7 @@ func NewTLS(checker *auth.Checker, ready func() bool, tlsConfig *tls.Config) *Se
 }
 
 func newServer(checker *auth.Checker, ready func() bool, tlsConfig *tls.Config) *Server {
-	return &Server{checker: checker, ready: ready, tlsConfig: tlsConfig}
+	return &Server{checker: checker, ready: ready, tlsConfig: tlsConfig, replyTime: replyTime, writeWait: writeWait}
 }
 
 // SetIdentity records the server id and engine version that server metadata reports.
@@ -96,12 +108,38 @@ func (s *Server) SetRuntime(providers []string, ortVersion string) {
 
 // Serve accepts connections on lis until Stop or GracefulStop.
 func (s *Server) Serve(lis net.Listener) error {
-	return s.server().Serve(lis)
+	tracked := trackListener(lis, s.writeWait, s.logSlowReader)
+	s.listener.Store(tracked)
+	return s.server().Serve(tracked)
 }
 
 // GracefulStop stops new calls and waits for active calls to finish.
 func (s *Server) GracefulStop() {
 	s.server().GracefulStop()
+}
+
+// Shutdown stops new calls and waits for active calls until ctx ends. It then closes the calls that are left.
+// A connection without a call is closed at once, because gRPC waits for its handshake before it stops the others.
+func (s *Server) Shutdown(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.GracefulStop()
+	}()
+	if lis := s.listener.Load(); lis != nil {
+		// The listener is closed first, so no new connection arrives after the ones that are closed here.
+		_ = lis.Close()
+		lis.closeUnused()
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		go s.Stop()
+		select {
+		case <-done:
+		case <-time.After(closeWait):
+		}
+	}
 }
 
 // Stop stops the server at once.
@@ -110,18 +148,27 @@ func (s *Server) Stop() {
 }
 
 // server builds the gRPC server on the first call.
-// RegisterInfer must run before this so the receive and send limits match the payload ceiling.
+// RegisterInfer must run before this so the receive limit matches the payload ceiling.
+// A reply has no limit, the same as on REST and NATS.
 func (s *Server) server() *grpc.Server {
 	s.once.Do(func() {
-		opts := []grpc.ServerOption{grpc.UnaryInterceptor(s.intercept)}
-		if s.tlsConfig != nil {
-			opts = append([]grpc.ServerOption{grpc.Creds(credentials.NewTLS(s.tlsConfig.Clone()))}, opts...)
+		opts := []grpc.ServerOption{
+			grpc.MaxConcurrentStreams(maxStreams),
+			grpc.StaticStreamWindowSize(streamWindow),
+			grpc.StaticConnWindowSize(connWindow),
+			grpc.ConnectionTimeout(handshakeTimeout),
+			grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: idleTimeout}),
 		}
+		creds := insecure.NewCredentials()
+		if s.tlsConfig != nil {
+			creds = credentials.NewTLS(s.tlsConfig.Clone())
+		}
+		opts = append(opts, grpc.Creds(trackedCredentials{creds}), grpc.ForceServerCodecV2(newCodec()))
 		if s.payload > 0 {
-			opts = append(opts, grpc.MaxRecvMsgSize(s.payload), grpc.MaxSendMsgSize(s.payload))
+			opts = append(opts, grpc.MaxRecvMsgSize(s.payload))
 		}
 		s.rpc = grpc.NewServer(opts...)
-		openinference.RegisterGRPCInferenceServiceServer(s.rpc, s)
+		s.rpc.RegisterService(serviceDesc(), s)
 	})
 	return s.rpc
 }

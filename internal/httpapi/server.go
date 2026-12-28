@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/auth"
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
 )
 
 const (
@@ -37,6 +38,7 @@ type Server struct {
 	catalog    Catalog
 	runner     Runner
 	payload    int
+	budget     *batch.Budget
 	logger     *slog.Logger
 	mux        *http.ServeMux
 	name       string

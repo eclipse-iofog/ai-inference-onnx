@@ -30,9 +30,11 @@ type InferConfig struct {
 	Runner Runner
 	// MaxPayloadBytes is the largest tensor this server accepts.
 	// A larger tensor is rejected and is not queued.
-	// The gRPC receive and send limits use the same value.
-	// Call RegisterInfer before Serve so those limits are in place.
+	// The gRPC receive limit uses the same value. Call RegisterInfer before Serve so that it is in place.
 	MaxPayloadBytes int
+	// Budget counts the bytes of every request that is being served. A call that does not fit is UNAVAILABLE.
+	// Nil has no limit.
+	Budget *batch.Budget
 	// Logger records infer outcomes. A nil logger records nothing.
 	// Success is debug. A rejected caller is warn. A run that did not finish is error.
 	// The line names the transport, model, version, request id, status, gRPC code, and duration.
@@ -51,6 +53,7 @@ func (s *Server) RegisterInfer(cfg InferConfig) {
 	}
 	s.runner = cfg.Runner
 	s.payload = cfg.MaxPayloadBytes
+	s.budget = cfg.Budget
 	s.logger = cfg.Logger
 }
 
@@ -130,6 +133,7 @@ func decodeInfer(sig batch.Signature, req *openinference.ModelInferRequest, payl
 		return nil, err
 	}
 	return &batch.Request{
+		Revision:   sig.Revision,
 		ID:         req.GetId(),
 		Parameters: params,
 		Inputs:     inputs,
@@ -207,7 +211,7 @@ func decodeInputs(sig batch.Signature, req *openinference.ModelInferRequest, pay
 			return nil, payloadError()
 		}
 		total += int64(len(data))
-		if err = batch.CheckData(d, shape, data); err != nil {
+		if err = batch.CheckInput(d, shape, data); err != nil {
 			return nil, err
 		}
 		out[pos] = batch.Tensor{Name: spec.Name, Datatype: d, Shape: shape, Data: data}
@@ -216,6 +220,9 @@ func decodeInputs(sig batch.Signature, req *openinference.ModelInferRequest, pay
 		if !ok {
 			return nil, &batch.InvalidError{Reason: fmt.Sprintf("missing input %q", sig.Inputs[i].Name)}
 		}
+	}
+	if err := batch.CheckTextElements(out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

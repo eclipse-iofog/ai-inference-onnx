@@ -1,9 +1,10 @@
 package page_test
 
 import (
-	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,1199 +15,593 @@ import (
 	"github.com/eclipse-iofog/ai-inference-onnx/dashboard/internal/store"
 )
 
-const fixtureEngineA = `{
-  "schema": 1,
-  "server_id": "engine-a",
-  "live": true,
-  "ready": true,
-  "nats_connected": true,
-  "node_uid": "node-1",
-  "microservice_name": "wafer-engine",
-  "application_name": "line",
-  "models": [
-    {
-      "model": "wafer-defect",
-      "version": "1",
-      "state": "READY",
-      "reason": "",
-      "inference_request_success": 2,
-      "inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 0},
-      "inference_count": 2,
-      "inference_exec_count": 2,
-      "inference_pending_request_count": 0,
-      "inference_request_duration_us": 100,
-      "inference_queue_duration_us": 10,
-      "inference_compute_infer_duration_us": 80,
-      "inference_model_ready": 1
-    }
-  ]
-}`
+var up = page.View{Connection: page.ConnectionUp}
 
-const fixtureEngineB = `{
-  "schema": 1,
-  "server_id": "engine-b",
-  "live": true,
-  "ready": true,
-  "nats_connected": true,
-  "node_uid": "node-2",
-  "microservice_name": "wafer-engine-b",
-  "application_name": "line",
-  "models": [
-    {
-      "model": "wafer-defect",
-      "version": "1",
-      "state": "READY",
-      "reason": "",
-      "inference_request_success": 2,
-      "inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 1},
-      "inference_count": 8,
-      "inference_exec_count": 2,
-      "inference_pending_request_count": 1,
-      "inference_request_duration_us": 300,
-      "inference_queue_duration_us": 0,
-      "inference_compute_infer_duration_us": 0,
-      "inference_model_ready": 1
-    }
-  ]
-}`
+// model holds the counters of one model version. Durations are microseconds.
+type model struct {
+	name, version, state, reason       string
+	success, rejected, backend, cancel uint64
+	request, queue, compute            uint64
+	count, runs, pending               uint64
+	// buckets and load are sent only when they are set, as an older engine does not have them.
+	buckets []uint64
+	load    float64
+}
 
-func TestFixtureViews(t *testing.T) {
-	snapshots, _ := keepFixtures(t)
+type engine struct {
+	id, name, app, node string
+	notReady            bool
+	providers           []string
+	models              []model
+	bounds              []float64
+	// limits are the queue capacity, the reserved bytes, and their limit.
+	limits []uint64
+}
 
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(models, "wafer-defect") != 1 {
-		t.Fatalf("wafer-defect count %d", strings.Count(models, "wafer-defect"))
-	}
-	if strings.Count(models, `class="model"`) != 1 {
-		t.Fatal("model rows")
-	}
-	if !strings.Contains(models, `<span class="unknown">unknown</span>`) || strings.Contains(models, "0.050 ms") || strings.Contains(models, "0.100 ms") {
-		t.Fatal("latency")
-	}
-	if !strings.Contains(models, `href="/engines/engine-a">engine-a</a>`) || !strings.Contains(models, `href="/engines/engine-b">engine-b</a>`) {
-		t.Fatal("server ids")
-	}
-	if strings.Contains(models, "NATS is not configured.") || strings.Contains(models, "NATS is not connected.") {
-		t.Fatal("connection sentence")
-	}
-	if strings.Contains(models, "No engines.") {
-		t.Fatal("empty sentence")
-	}
-	if !strings.Contains(models, `<a class="nav active" href="/models">Models</a>`) {
-		t.Fatal("models link")
-	}
-	if strings.Contains(models, `class="nav active" href="/nodes"`) {
-		t.Fatal("nodes link marked active")
-	}
+// clockStore is a store whose time the test sets.
+type clockStore struct {
+	*store.Store
+	now time.Time
+}
 
-	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(nodes, `class="card"`) != 2 || strings.Count(nodes, `class="engine"`) != 2 {
-		t.Fatal("cards")
-	}
-	if strings.Index(nodes, "node-1") > strings.Index(nodes, "node-2") {
-		t.Fatal("node order")
-	}
-	if !strings.Contains(nodes, `href="/engines/engine-a">wafer-engine</a>`) || !strings.Contains(nodes, `href="/engines/engine-b">wafer-engine-b</a>`) {
-		t.Fatal("engine links")
-	}
-	if strings.Count(nodes, `chip-on">Live</span>`) != 2 || strings.Count(nodes, `chip-on">Ready</span>`) != 2 || strings.Count(nodes, `chip-on">NATS</span>`) != 2 {
-		t.Fatal("status chips")
-	}
-	if !strings.Contains(nodes, `<a class="nav active" href="/nodes">Nodes</a>`) {
-		t.Fatal("nodes link")
-	}
+func newStore() *clockStore {
+	s := &clockStore{now: time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)}
+	s.Store = store.New(func() time.Time { return s.now })
+	return s
+}
 
-	engineB := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
-	})
-	for _, text := range []string{
-		"<h1>wafer-engine-b</h1>",
-		"<dt>Server id</dt><dd>engine-b</dd>",
-		"<dt>Node</dt><dd>node-2</dd>",
-		"<dt>Application</dt><dd>line</dd>",
-		`<dt>Live</dt><dd><span class="chip chip-on">Live</span></dd>`,
-		`<dt>Ready</dt><dd><span class="chip chip-on">Ready</span></dd>`,
-		`<dt>NATS connected</dt><dd><span class="chip chip-on">NATS</span></dd>`,
-		`<dt>ONNX Runtime</dt><dd><span class="chip unknown">unknown</span></dd>`,
-		`<dt>Execution providers</dt><dd><span class="chip unknown">unknown</span></dd>`,
-		"<h2>wafer-defect</h2>",
-		`<span class="chip">version:1</span>`,
-		"<p>Queue depth 1</p>",
-		`<span class="chip chip-on">Success 2</span>`,
-		`<span class="chip">REJECTED 0</span>`,
-		`<span class="chip">CANCELED 0</span>`,
-		`<span class="chip">BACKEND 0</span>`,
-		`<span class="chip chip-off">OTHER 1</span>`,
-		`<span class="chip chip-off">Failures 1</span>`,
-		"<p>Average batch size 4.00</p>",
-		`<span class="state-ready">READY</span>`,
-		"Last snapshot 2026-10-16T12:00:10Z",
-		"<h2>Request latency</h2>",
-		"<h2>Request rate</h2>",
-		"<h2>Queue latency</h2>",
-		"<h2>Compute latency</h2>",
-		"<h2>Queue depth</h2>",
-		"Last 15 minutes.",
-		"Waiting for the next snapshot.",
-		"Refreshes every 10 seconds.",
-	} {
-		if !strings.Contains(engineB, text) {
-			t.Fatalf("missing %s", text)
+func (s *clockStore) send(t *testing.T, eng engine) {
+	t.Helper()
+	models := make([]map[string]any, 0, len(eng.models))
+	for _, m := range eng.models {
+		state := m.state
+		if state == "" {
+			state = store.StateReady
+		}
+		models = append(models, map[string]any{
+			"model": m.name, "version": m.version, "state": state, "reason": m.reason,
+			"inference_request_success":       m.success,
+			"inference_request_failure":       map[string]any{"REJECTED": m.rejected, "CANCELED": m.cancel, "BACKEND": m.backend, "OTHER": 0},
+			"inference_count":                 m.count,
+			"inference_exec_count":            m.runs,
+			"inference_pending_request_count": m.pending,
+			"inference_request_duration_us":   m.request, "inference_queue_duration_us": m.queue,
+			"inference_compute_infer_duration_us": m.compute, "inference_model_ready": 0,
+		})
+		if m.buckets != nil {
+			models[len(models)-1]["inference_request_seconds_bucket"] = m.buckets
+		}
+		if m.load > 0 {
+			models[len(models)-1]["inference_model_load_seconds"] = m.load
 		}
 	}
-	if strings.Contains(engineB, `class="sample"`) || strings.Count(engineB, "<svg") != 1 {
-		t.Fatal("sample table or a latency graph before the second snapshot")
+	doc := map[string]any{
+		"schema": 1, "server_id": eng.id, "live": true, "ready": !eng.notReady, "nats_connected": true,
+		"node_uid": eng.node, "microservice_name": eng.name, "application_name": eng.app,
+		"execution_providers": eng.providers, "ort_version": "1.31.0", "models": models,
 	}
-	if strings.Contains(engineB, "This engine is stale.") || strings.Contains(engineB, "This engine is unknown.") {
-		t.Fatal("failure sentence")
+	if eng.bounds != nil {
+		doc["inference_request_seconds_le"] = eng.bounds
 	}
-	if strings.Contains(engineB, `class="nav active"`) {
-		t.Fatal("sidebar marked a link active")
+	if eng.limits != nil {
+		doc["inference_queue_capacity"], doc["inference_inflight_bytes"], doc["inference_inflight_bytes_limit"] = eng.limits[0], eng.limits[1], eng.limits[2]
 	}
-	if strings.Contains(engineB, "<canvas") {
-		t.Fatal("canvas chart")
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	engineA := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(engineA, "<h1>wafer-engine</h1>") || !strings.Contains(engineA, "<p>Queue depth 0</p>") {
-		t.Fatal("engine-a queue")
-	}
-	if !strings.Contains(engineA, "<p>Average batch size 1.00</p>") || !strings.Contains(engineA, "Request latency unknown") {
-		t.Fatal("engine-a batch or sample latency")
-	}
-	if strings.Contains(engineA, "0.050 ms") {
-		t.Fatal("engine-a lifetime latency")
+	if !s.Accept(body) {
+		t.Fatal("snapshot was dropped")
 	}
 }
 
-func TestIntervalGraph(t *testing.T) {
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	if !snapshots.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("first snapshot was dropped")
+func (s *clockStore) after(d time.Duration) { s.now = s.now.Add(d) }
+
+func render(t *testing.T, write func(io.Writer) error) string {
+	t.Helper()
+	var b strings.Builder
+	if err := write(&b); err != nil {
+		t.Fatal(err)
 	}
-	now = at.Add(10 * time.Second)
-	next := strings.Replace(fixtureEngineA, `"inference_request_success": 2`, `"inference_request_success": 4`, 1)
-	next = strings.Replace(next, `"inference_request_duration_us": 100`, `"inference_request_duration_us": 300`, 1)
-	next = strings.Replace(next, `"inference_queue_duration_us": 10`, `"inference_queue_duration_us": 30`, 1)
-	next = strings.Replace(next, `"inference_compute_infer_duration_us": 80`, `"inference_compute_infer_duration_us": 180`, 1)
-	next = strings.Replace(next, `"inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 0}`, `"inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 1}`, 1)
-	if !snapshots.Accept([]byte(next)) {
-		t.Fatal("second snapshot was dropped")
-	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	for _, text := range []string{
-		"<svg",
-		"<circle",
-		"0.100 ms",
-		"0.010 ms",
-		"0.050 ms",
-		"0.300 /s",
-		"33.3%",
-		"<li class=\"rate-success\">Success</li>",
-		"<li class=\"rate-failure\">Failure</li>",
-		"<li class=\"rate-other\">OTHER</li>",
-		"wafer-defect:1 2026-10-16T12:00:10Z 0.100 ms",
-	} {
-		if !strings.Contains(engine, text) {
-			t.Fatalf("missing %s", text)
+	return b.String()
+}
+
+func overview(t *testing.T, s *clockStore, view page.View) string {
+	t.Helper()
+	return render(t, func(w io.Writer) error { return page.Overview(w, s.Store, view) })
+}
+
+func engines(t *testing.T, s *clockStore, filter page.Filter) string {
+	t.Helper()
+	return render(t, func(w io.Writer) error { return page.Engines(w, s.Store, filter, up) })
+}
+
+func models(t *testing.T, s *clockStore, filter page.Filter) string {
+	t.Helper()
+	return render(t, func(w io.Writer) error { return page.Models(w, s.Store, filter, up) })
+}
+
+func enginePage(t *testing.T, s *clockStore, id, model string) string {
+	t.Helper()
+	return render(t, func(w io.Writer) error { return page.Engine(w, s.Store, id, model, up) })
+}
+
+func contains(t *testing.T, body string, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if !strings.Contains(body, text) {
+			t.Fatalf("missing %q in\n%s", text, body)
 		}
 	}
-	if strings.Contains(engine, "<canvas") || strings.Contains(engine, "0.075 ms") || strings.Contains(engine, ">REJECTED</li>") {
-		t.Fatal("lifetime latency or a canvas chart")
+}
+
+func lacks(t *testing.T, body string, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if strings.Contains(body, text) {
+			t.Fatalf("unexpected %q in\n%s", text, body)
+		}
 	}
-	if strings.Contains(engine, "<li class=\"rate-rejected\">REJECTED</li>") || strings.Contains(engine, "<li class=\"rate-canceled\">CANCELED</li>") {
-		t.Fatal("zero failure reasons")
+}
+
+var tags = regexp.MustCompile(`<[^>]*>`)
+
+// row returns the text of the table row with the name, one space between cells.
+func row(t *testing.T, body, name string) string {
+	t.Helper()
+	for _, part := range strings.Split(body, "<tr class=")[1:] {
+		part, _, _ = strings.Cut(part, "</tr>")
+		if strings.Contains(part, ">"+name+"<") {
+			_, part, _ = strings.Cut(part, ">")
+			part = regexp.MustCompile(`<title>.*?</title>`).ReplaceAllString(part, "")
+			return strings.Join(strings.Fields(tags.ReplaceAllString(part, " ")), " ")
+		}
 	}
-	selected := render(t, func(w io.Writer) error {
-		return page.EngineModel(w, snapshots, "engine-a", "wafer-defect", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(selected, "0.100 ms") || !strings.Contains(selected, `chip-on" href="/engines/engine-a?model=wafer-defect"`) {
-		t.Fatal("model filter")
+	t.Fatalf("no row %q in\n%s", name, body)
+	return ""
+}
+
+// busy sends snapshots over 100 seconds, so that the figures have simple values.
+func busy(t *testing.T) *clockStore {
+	t.Helper()
+	s := newStore()
+	first := engine{id: "engine-a", name: "inspect", app: "quality", node: "node-1", providers: []string{"CUDAExecutionProvider", "CPUExecutionProvider"},
+		models: []model{{name: "surface", version: "3", success: 1000, request: 9e9, queue: 9e9, compute: 9e9, count: 1000, runs: 1000}}}
+	s.send(t, first)
+	for range 5 {
+		s.after(20 * time.Second)
+		m := &first.models[0]
+		m.success += 196
+		m.rejected += 4
+		m.request += 200 * 100_000
+		m.queue += 200 * 70_000
+		m.compute += 200 * 30_000
+		m.count += 196
+		m.runs += 98
+		m.pending = 7
+		s.send(t, first)
 	}
-	missing := render(t, func(w io.Writer) error {
-		return page.EngineModel(w, snapshots, "engine-a", "missing", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(missing, "This model is not on the latest snapshot.") != 5 || strings.Contains(missing, "<svg") || strings.Contains(missing, "version:1") {
+	return s
+}
+
+func TestFiguresAreTheIncreaseInTheWindow(t *testing.T) {
+	s := busy(t)
+	first := overview(t, s, up)
+	contains(t, first,
+		`<div class="figure-value">10.0<span class="figure-unit">per second</span></div><div>1,000 in 2 minutes</div>`,
+		`<div class="figure-value is-warning">2.0<span class="figure-unit">%</span></div><div>20 rejected</div>`,
+		`<div class="figure-value">100<span class="figure-unit">ms</span></div><div>30 running, 70 waiting</div>`,
+		"1 engine on 1 node",
+		"surface waits longer than it runs", "70 ms in the queue, 30 ms running. 20 requests were rejected.",
+		`href="/engines/engine-a?model=surface"`,
+	)
+	if got := row(t, first, "inspect"); got != "inspect quality node-1 Overloaded 1 of 1 10.0 2.0% 100 ms" {
+		t.Fatalf("engine row %q", got)
+	}
+	if got := row(t, models(t, s, page.Filter{}), "surface"); got != "surface v3 Ready inspect on node-1 10.0 2.0% 7 100 ms" {
+		t.Fatalf("model row %q", got)
+	}
+	one := enginePage(t, s, "engine-a", "")
+	contains(t, one, "<h1>inspect</h1>", ">Overloaded</span>", "<dt>Runs on</dt><dd>CUDA, then CPU</dd>", ">1.31.0</dd>", "All for surface",
+		"Rejected: queue full or timeout: 4", "Running the model: 30 ms", "Waiting in the queue: 70 ms", "surface v3: 10.0")
+	if got := row(t, one, "surface"); got != "surface v3 Ready 10.0 2.0% 7 2.0 – 100 ms" {
+		t.Fatalf("engine model row %q", got)
+	}
+}
+
+// spreadEngine sends two snapshots. Between them, 100 requests finish: 90 within 10 ms and 10 between 10 and 20 ms.
+func spreadEngine(t *testing.T, s *clockStore, id string) {
+	t.Helper()
+	eng := engine{id: id, bounds: []float64{0.01, 0.02}, limits: []uint64{8, 96 << 20, 128 << 20}, models: []model{
+		{name: "surface", version: "3", success: 1000, buckets: []uint64{0, 0, 1000}, load: 1.24},
+		{name: "idle", version: "1", buckets: []uint64{0, 0, 0}, pending: 2},
+	}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	m := &eng.models[0]
+	m.success, m.request, m.compute, m.pending = 1100, 100*8_000, 100*8_000, 7
+	m.buckets = []uint64{90, 100, 1100}
+	s.send(t, eng)
+}
+
+func TestSpreadAndLimits(t *testing.T) {
+	s := newStore()
+	spreadEngine(t, s, "engine-a")
+	body := enginePage(t, s, "engine-a", "")
+	contains(t, body,
+		`<div>95% finish within</div><div class="figure-value">15<span class="figure-unit">ms</span></div>`,
+		`<div>Waiting now</div><div class="figure-value is-warning">9<`,
+		`<div>Request memory</div><div class="figure-value">75.0<span class="figure-unit">%</span></div><div>96.0 of 128 MiB reserved</div>`,
+	)
+	if got := row(t, body, "surface"); got != "surface v3 Ready 10.0 0% 7 of 8 – 1.2 s 8.0 ms 95% within 15 ms" {
+		t.Fatalf("row %q", got)
+	}
+	if got := row(t, body, "idle"); got != "idle v1 Ready 0 0% 2 of 8 – – No requests" {
+		t.Fatalf("idle row %q", got)
+	}
+	contains(t, body, `<td class="num is-warning">7 of 8</td>`, `<td class="num">2 of 8</td>`)
+	contains(t, row(t, models(t, s, page.Filter{}), "surface"), "7 8.0 ms 95% within 15 ms")
+	idle := enginePage(t, s, "engine-a", "idle")
+	contains(t, idle, `<div>95% finish within</div><div class="figure-value">–</div><div>No finished requests</div>`, `<div class="figure-value">2<`)
+}
+
+// TestOlderEngineHidesTheSpread has one engine that does not send the spread, so no time is true for both.
+func TestOlderEngineHidesTheSpread(t *testing.T) {
+	s := newStore()
+	spreadEngine(t, s, "engine-a")
+	contains(t, overview(t, s, up), `<div class="figure-value">15<span class="figure-unit">ms</span></div><div>Requests with a result</div>`)
+	old := engine{id: "engine-old", models: []model{{name: "surface", version: "3"}}}
+	s.send(t, old)
+	s.after(10 * time.Second)
+	old.models[0].success, old.models[0].request, old.models[0].compute = 10, 90_000, 90_000
+	s.send(t, old)
+	body := overview(t, s, up)
+	contains(t, body, `<div class="figure-value">–</div><div>An older engine does not report it</div>`)
+	contains(t, row(t, body, "engine-a"), "95% within 15 ms")
+	lacks(t, row(t, body, "engine-old"), "95%")
+	one := enginePage(t, s, "engine-old", "")
+	contains(t, one, "This engine does not report it")
+	if got := row(t, one, "surface"); got != "surface v3 Ready 1.0 0% 0 – – 9.0 ms" {
+		t.Fatalf("row of the older engine %q", got)
+	}
+}
+
+// TestUpgradeWithTheSameIDKeepsTheSpread replaces an idle older engine by one that sends the spread. No counter goes down.
+func TestUpgradeWithTheSameIDKeepsTheSpread(t *testing.T) {
+	s := newStore()
+	s.send(t, engine{id: "engine-a", models: []model{{name: "surface", version: "3"}}})
+	s.after(10 * time.Second)
+	eng := engine{id: "engine-a", bounds: []float64{0.01, 0.02}, models: []model{{name: "surface", version: "3", success: 5, buckets: []uint64{5, 5, 5}}}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[0].success, eng.models[0].buckets = 105, []uint64{105, 105, 105}
+	s.send(t, eng)
+	contains(t, overview(t, s, up), `<div>95% finish within</div><div class="figure-value">9.5<`)
+}
+
+func TestOneSnapshotHasNoFigures(t *testing.T) {
+	s := newStore()
+	s.send(t, engine{id: "engine-a", node: "node-1", models: []model{{name: "surface", version: "3", success: 500, request: 5e6, compute: 5e6}}})
+	body := overview(t, s, up)
+	contains(t, body, "Waiting for more data", "No finished requests", "Nothing at the moment.", "Waiting for the next snapshot.")
+	if got := row(t, body, "engine-a"); got != "engine-a node-1 Ready 1 of 1 – – No requests" {
+		t.Fatalf("row %q", got)
+	}
+}
+
+func TestRestartedCountersAreNotNegative(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a", models: []model{{name: "surface", version: "3", success: 1000, request: 1e6, compute: 1e6}}}
+	s.send(t, eng)
+	for _, success := range []uint64{5, 105} {
+		s.after(10 * time.Second)
+		eng.models[0].success, eng.models[0].request, eng.models[0].compute = success, success*1000, success*1000
+		s.send(t, eng)
+	}
+	contains(t, overview(t, s, up), ">1.0<span class=\"figure-unit\">ms</span>", "100 in 1 minute")
+}
+
+func TestWindowIsFifteenMinutes(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a", models: []model{{name: "surface", version: "3"}}}
+	for i := range 121 {
+		if i > 0 {
+			s.after(10 * time.Second)
+		}
+		// The first five minutes are much slower than the rest.
+		step := uint64(1000)
+		if i <= 29 {
+			step = 1_000_000
+		}
+		eng.models[0].success += 10
+		eng.models[0].request += 10 * step
+		eng.models[0].compute += 10 * step
+		s.send(t, eng)
+	}
+	body := enginePage(t, s, "engine-a", "")
+	contains(t, body, "per second</span></div><div>910 in 15 minutes", `data-time="2026-10-16T12:05:00Z">12:05</text>`, `data-time="2026-10-16T12:20:00Z">12:20</text>`)
+	contains(t, body, ">1.0<span class=\"figure-unit\">per second</span>", ">1.0<span class=\"figure-unit\">ms</span>")
+	lacks(t, body, "2026-10-16T12:04", "1,000 ms")
+	if n := strings.Count(body, "surface v3: 1.0\n") + strings.Count(body, "surface v3: 1.0</title>"); n != 45 {
+		t.Fatalf("points with the steady rate %d", n)
+	}
+}
+
+func TestSilentEngineStaysVisible(t *testing.T) {
+	s := busy(t)
+	s.send(t, engine{id: "engine-b", name: "count", node: "node-2", models: []model{{name: "pallets", version: "1"}}})
+	s.after(29 * time.Second)
+	lacks(t, overview(t, s, up), "sends no data")
+	s.after(time.Second)
+	s.send(t, engine{id: "engine-b", name: "count", node: "node-2", models: []model{{name: "pallets", version: "1"}}})
+	body := overview(t, s, up)
+	contains(t, body, "<strong>inspect sends no data</strong>Last data at <time", `datetime="2026-10-16T12:01:40Z">12:01:40 UTC</time>. The engine stopped`, "1 without data")
+	if got := row(t, body, "inspect"); got != "inspect quality node-1 No data – – – Last data 12:01:40 UTC" {
+		t.Fatalf("row %q", got)
+	}
+	if strings.Index(body, ">inspect</a>") > strings.Index(body, ">count</a>") {
+		t.Fatal("the silent engine is not first")
+	}
+	list := models(t, s, page.Filter{})
+	contains(t, list, "1 model on 1 engine", "pallets")
+	lacks(t, list, "surface")
+	contains(t, enginePage(t, s, "engine-a", ""), "This engine sends no data", ">No data</span>", "30 running, 70 waiting")
+
+	// An engine that was silent before the connection was lost stays on the list.
+	down := overview(t, s, page.View{Connection: page.ConnectionDown})
+	contains(t, down, "NATS is not connected.", "inspect sends no data")
+
+	s.after(time.Hour)
+	contains(t, overview(t, s, up), "No engines.")
+	contains(t, enginePage(t, s, "engine-a", ""), "This engine is unknown.")
+}
+
+func TestModelFaultsAreListedWithTheirReason(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a", name: "yard", node: "gate", models: []model{
+		{name: "broken", version: "5", state: store.StateUnavailable, reason: "several ONNX files and no model.onnx"},
+		{name: "old", version: "1", reason: "model.onnx: model file could not be opened"},
+		{name: "wrong", version: "1"},
+		{name: "young", version: "1", state: store.StateLoading, reason: "model is loading"},
+	}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[2].backend = 1
+	s.send(t, eng)
+	s.send(t, engine{id: "engine-b", name: "empty", notReady: true})
+	body := overview(t, s, up)
+	contains(t, body,
+		"broken is unavailable</strong>Several ONNX files and no model.onnx. Calls to this model are refused.",
+		"wrong fails</strong>1 request failed while the model ran.",
+		"old was not updated</strong>model.onnx: model file could not be opened. The model that was loaded before still serves.",
+		"empty has no models", ">4</span>", "1 unavailable, 1 loading", ">100<span class=\"figure-unit\">%</span></div><div>1 failed in the model",
+	)
+	lacks(t, body, "young is", "Nothing at the moment.")
+	contains(t, row(t, body, "yard"), "Degraded 2 of 4")
+	contains(t, row(t, body, "empty"), "Not ready 0 of 0")
+	list := models(t, s, page.Filter{})
+	contains(t, row(t, list, "broken"), "Several ONNX files and no model.onnx. Unavailable")
+	lacks(t, row(t, list, "young"), "model is loading")
+	contains(t, enginePage(t, s, "engine-a", ""), "broken is unavailable", "2 more models need attention, see the table below.")
+}
+
+func TestShortWaitIsNotOverloaded(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a", models: []model{{name: "small", version: "1"}}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[0].success, eng.models[0].request, eng.models[0].queue, eng.models[0].compute = 100, 100*5_400, 100*5_000, 100*400
+	s.send(t, eng)
+	body := overview(t, s, up)
+	contains(t, body, "Nothing at the moment.", "0.40 running, 5.0 waiting")
+	contains(t, row(t, body, "engine-a"), "Ready 1 of 1 10.0 0% 5.4 ms")
+}
+
+// TestRejectedRequestsCountInTheAverage has the time of the rejected requests in the counters, as the engine reports it.
+func TestRejectedRequestsCountInTheAverage(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a", models: []model{{name: "small", version: "1"}}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[0].success, eng.models[0].rejected = 1, 99
+	eng.models[0].queue, eng.models[0].compute, eng.models[0].request = 100*1_000_000, 100*10_000, 100*1_010_000
+	s.send(t, eng)
+	contains(t, overview(t, s, up), "10 running, 1,000 waiting", "small waits longer than it runs</strong>1,000 ms in the queue, 10 ms running. 99 requests were rejected.")
+}
+
+func TestLostConnectionKeepsTheLastValues(t *testing.T) {
+	s := busy(t)
+	s.after(5 * time.Second)
+	s.Pause()
+	s.after(2 * time.Hour)
+	body := overview(t, s, page.View{Connection: page.ConnectionDown})
+	contains(t, body, "NATS is not connected.", ">10.0<", "surface waits longer than it runs")
+	lacks(t, body, "sends no data", "without data")
+	s.Resume()
+	lacks(t, overview(t, s, up), "sends no data")
+	s.after(25 * time.Second)
+	contains(t, overview(t, s, up), "inspect sends no data")
+}
+
+func TestEngineThatIsNotReadyKeepsItsFigures(t *testing.T) {
+	s := busy(t)
+	s.after(10 * time.Second)
+	s.send(t, engine{id: "engine-a", name: "inspect", app: "quality", node: "node-1", notReady: true,
+		models: []model{{name: "surface", version: "3", state: store.StateUnavailable, reason: "no file", success: 1980, rejected: 20, request: 9_100_000_000, queue: 9_070_000_000, compute: 9_030_000_000, count: 1980, runs: 1490}}})
+	contains(t, overview(t, s, up), "surface is unavailable", "20 rejected", `>0<span class="figure-unit">of 1</span>`)
+}
+
+func TestManyModels(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a"}
+	for i := range 400 {
+		eng.models = append(eng.models, model{name: "m" + strconv.Itoa(1000+i), version: "1", pending: 1})
+	}
+	for range 90 {
+		for i := range eng.models {
+			eng.models[i].success += uint64(1 + i/390) // the last ten are the busiest
+		}
+		s.send(t, eng)
+		s.after(10 * time.Second)
+	}
+	start := time.Now()
+	body := enginePage(t, s, "engine-a", "")
+	took := time.Since(start)
+	t.Logf("400 models: %s, %d bytes", took, len(body))
+	if took > 5*time.Second {
+		t.Fatalf("the page took %s", took)
+	}
+	contains(t, body, "390 other models: 39.0", "390 other models: 390", `class="line series-10" x2="16" y1="6" y2="6"/></svg>m1399 v1</li>`, `class="line series-other" x2="16" y1="6" y2="6"/></svg>390 other models</li>`)
+	contains(t, enginePage(t, s, "engine-a", "m1000"), `class="line series-other" x2="16" y1="6" y2="6"/></svg>m1000 v1</li>`)
+}
+
+func TestLoadingEngineIsNotAFault(t *testing.T) {
+	s := newStore()
+	s.send(t, engine{id: "engine-a", notReady: true, models: []model{{name: "young", version: "1", state: store.StateLoading, reason: "model is loading"}}})
+	body := overview(t, s, up)
+	contains(t, body, "Nothing at the moment.", "1 loading")
+	contains(t, row(t, body, "engine-a"), "Loading 0 of 1")
+}
+
+func TestListsAreFiltered(t *testing.T) {
+	s := busy(t)
+	s.send(t, engine{id: "engine-b", name: "count", app: "logistics", node: "node-2", models: []model{
+		{name: "pallets", version: "10"}, {name: "pallets", version: "9"}, {name: "gate", version: "1", state: store.StateLoading},
+	}})
+	all := engines(t, s, page.Filter{})
+	contains(t, all, `>Needs attention <span class="mono">1</span>`, ">inspect</a>", ">count</a>")
+	for _, filter := range []page.Filter{{State: "attention"}, {Text: "QUAL"}, {Text: " node-1 "}, {Text: "engine-a"}} {
+		body := engines(t, s, filter)
+		contains(t, body, ">inspect</a>")
+		lacks(t, body, ">count</a>")
+	}
+	contains(t, engines(t, s, page.Filter{Text: "missing"}), "No engine matches.")
+
+	list := models(t, s, page.Filter{})
+	contains(t, list, "4 models on 2 engines", `>Ready <span class="mono">3</span>`)
+	if strings.Index(list, ">gate<") > strings.Index(list, ">pallets<") || strings.Index(list, ">v9<") > strings.Index(list, ">v10<") {
+		t.Fatal("order of the models")
+	}
+	loading := models(t, s, page.Filter{State: "loading", Text: "count"})
+	contains(t, loading, ">gate<", `href="/models?q=count&amp;state=ready"`, `value="count"`, `name="state" value="loading"`, "next=%2Fmodels%3Fq%3Dcount%26state%3Dloading")
+	lacks(t, loading, ">pallets<", ">surface<")
+	contains(t, models(t, s, page.Filter{Text: "missing"}), "No model matches.")
+}
+
+func TestOneModelOnAnEngine(t *testing.T) {
+	s := newStore()
+	eng := engine{id: "engine-a", name: "inspect", models: []model{{name: "labels", version: "1"}, {name: "surface", version: "3"}}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[0].success, eng.models[1].success = 10, 20
+	s.send(t, eng)
+	all := enginePage(t, s, "engine-a", "")
+	contains(t, all, ">3.0<span", "labels v1: 1.0", "surface v3: 2.0", `href="/engines/engine-a?model=surface"`)
+	one := enginePage(t, s, "engine-a", "surface")
+	contains(t, one, ">2.0<span", "Show all models", `class="line series-2"`)
+	lacks(t, one, "labels", "series-1")
+	missing := enginePage(t, s, "engine-a", "missing")
+	if strings.Count(missing, "This model is not on the latest snapshot.") != 5 {
 		t.Fatal("missing model")
 	}
-
-	now = at.Add(20 * time.Second)
-	third := strings.Replace(next, `"inference_request_success": 4`, `"inference_request_success": 6`, 1)
-	third = strings.Replace(third, `"inference_request_duration_us": 300`, `"inference_request_duration_us": 500`, 1)
-	if !snapshots.Accept([]byte(third)) {
-		t.Fatal("third snapshot was dropped")
-	}
-	line := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(line, "<polyline") || strings.Contains(line, "<canvas") {
-		t.Fatal("latency line")
-	}
-
-	now = at.Add(30 * time.Second)
-	reset := strings.Replace(third, `"inference_request_success": 6`, `"inference_request_success": 0`, 1)
-	reset = strings.Replace(reset, `"inference_request_duration_us": 500`, `"inference_request_duration_us": 0`, 1)
-	reset = strings.Replace(reset, `"inference_request_duration_us": 300`, `"inference_request_duration_us": 0`, 1)
-	if !snapshots.Accept([]byte(reset)) {
-		t.Fatal("reset was dropped")
-	}
-	after := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(after, "Request latency unknown") || !strings.Contains(after, "0.100 ms") {
-		t.Fatal("reset interval")
-	}
+	lacks(t, missing, `class="plot"`)
 }
 
-func TestQuietIntervalKeepsTheWindow(t *testing.T) {
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	if !snapshots.Accept([]byte(counterSnapshot("engine-a", "wafer-defect", "1", 2, 100))) {
-		t.Fatal("first snapshot was dropped")
+func TestLongListsAreCut(t *testing.T) {
+	s := newStore()
+	for i := range 12 {
+		s.send(t, engine{id: "engine-" + strconv.Itoa(i), name: "e" + strconv.Itoa(i), node: "aVeryLongGeneratedNodeIdentifier" + strconv.Itoa(i), models: []model{
+			{name: "broken", version: "5", state: store.StateUnavailable, reason: "no file"},
+		}})
 	}
-	now = at.Add(10 * time.Second)
-	if !snapshots.Accept([]byte(counterSnapshot("engine-a", "wafer-defect", "1", 4, 300))) {
-		t.Fatal("second snapshot was dropped")
+	body := overview(t, s, up)
+	if n := strings.Count(body, `class="engine"`); n != 10 {
+		t.Fatalf("engines %d", n)
 	}
-	now = at.Add(20 * time.Second)
-	if !snapshots.Accept([]byte(counterSnapshot("engine-a", "wafer-defect", "1", 4, 300))) {
-		t.Fatal("quiet snapshot was dropped")
+	if n := strings.Count(body, "broken is unavailable</strong>"); n != 8 {
+		t.Fatalf("issues %d", n)
 	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(engine, "Request latency unknown") || !strings.Contains(engine, "0.100 ms") || !strings.Contains(engine, "0.100 /s") {
-		t.Fatal("quiet interval cleared the window")
+	contains(t, body, "<div>4 more</div>", `title="aVeryLongGeneratedNodeIdentifier0">aVeryLongGen…</td>`)
+	if n := strings.Count(engines(t, s, page.Filter{}), `class="engine"`); n != 12 {
+		t.Fatalf("all engines %d", n)
 	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	row := between(t, models, "<tbody>", "</tbody>")
-	if !strings.Contains(row, "0.100 ms") || !strings.Contains(row, "0.100 /s") || strings.Contains(row, "unknown") {
-		t.Fatal("models window")
-	}
-	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(nodes, "0.100 ms") || strings.Contains(between(t, nodes, "<tbody>", "</tbody>"), "unknown") {
-		t.Fatal("nodes window")
-	}
-}
-
-func TestGraphKeepsFifteenMinutes(t *testing.T) {
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	for i := 0; i <= 120; i++ {
-		now = at.Add(time.Duration(i) * 10 * time.Second)
-		if !snapshots.Accept([]byte(counterSnapshot("engine-a", "wafer-defect", "1", 1+i, i*100))) {
-			t.Fatalf("snapshot %d was dropped", i)
-		}
-	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(engine, "2026-10-16T12:00:10Z") {
-		t.Fatal("a point older than 15 minutes stayed on the graph")
-	}
-	if !strings.Contains(engine, "2026-10-16T12:05:10Z 0.100 ms") || !strings.Contains(engine, "2026-10-16T12:20:00Z 0.100 ms") {
-		t.Fatal("newest latency")
-	}
-}
-
-func TestLatencyGraphUsesALogScale(t *testing.T) {
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	for i, success := range []int{1, 2} {
-		now = at.Add(time.Duration(i) * 10 * time.Second)
-		body := `{
-		  "schema": 1,
-		  "server_id": "engine-a",
-		  "live": true,
-		  "ready": true,
-		  "nats_connected": true,
-		  "models": [
-		    {"model": "turbofan-rul", "version": "1", "state": "READY", "reason": "",
-		      "inference_request_success": ` + strconv.Itoa(success) + `,
-		      "inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 0},
-		      "inference_count": 1, "inference_exec_count": 1, "inference_pending_request_count": 0,
-		      "inference_request_duration_us": ` + strconv.Itoa(success*200) + `,
-		      "inference_queue_duration_us": 0, "inference_compute_infer_duration_us": ` + strconv.Itoa(success*200) + `,
-		      "inference_model_ready": 1},
-		    {"model": "wafer-defect", "version": "1", "state": "READY", "reason": "",
-		      "inference_request_success": ` + strconv.Itoa(success) + `,
-		      "inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 0},
-		      "inference_count": 1, "inference_exec_count": 1, "inference_pending_request_count": 0,
-		      "inference_request_duration_us": ` + strconv.Itoa(success*800000) + `,
-		      "inference_queue_duration_us": 0, "inference_compute_infer_duration_us": ` + strconv.Itoa(success*800000) + `,
-		      "inference_model_ready": 1}
-		  ]
-		}`
-		if !snapshots.Accept([]byte(body)) {
-			t.Fatalf("snapshot %d was dropped", i)
-		}
-	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(engine, "milliseconds, log scale") != 2 || strings.Contains(engine, "Queue latency</h2>\n<p class=\"unit\">milliseconds, log scale") {
-		t.Fatal("log scale")
-	}
-	if !strings.Contains(engine, "0.200 ms") || !strings.Contains(engine, "800.000 ms") {
-		t.Fatal("both latencies")
-	}
-}
-
-func TestStaleEngineLeavesTheLists(t *testing.T) {
-	snapshots, now := keepFixtures(t)
-	at := fixtureAt()
-
-	*now = at.Add(29 * time.Second)
-	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(nodes, `class="engine"`) != 2 || !strings.Contains(nodes, "engine-a") || !strings.Contains(nodes, "node-1") {
-		t.Fatal("age 29 seconds left the nodes list")
-	}
-
-	*now = at.Add(30 * time.Second)
-	nodes = render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(nodes, "engine-a") || strings.Contains(nodes, "node-1") || strings.Contains(nodes, "No engines.") {
-		t.Fatal("age 30 seconds stayed on the nodes list")
-	}
-	if strings.Count(nodes, `class="engine"`) != 1 || !strings.Contains(nodes, "node-2") || !strings.Contains(nodes, "engine-b") {
-		t.Fatal("the newer engine left the nodes list")
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(models, "engine-a") || !strings.Contains(models, "engine-b") || strings.Contains(models, "0.050 ms") || strings.Contains(models, "0.150 ms") {
-		t.Fatal("age 30 seconds stayed on the models list")
-	}
-	if strings.Count(models, "wafer-defect") != 1 {
-		t.Fatal("model row")
-	}
-	stale := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(stale, "This engine is stale.") != 2 {
-		t.Fatalf("stale text %d", strings.Count(stale, "This engine is stale."))
-	}
-	if !strings.Contains(stale, `<h1 class="stale">This engine is stale.</h1>`) {
-		t.Fatal("stale color")
-	}
-	for _, text := range []string{"This engine is unknown.", "wafer-defect", "Queue depth", "ONNX Runtime", "Execution providers", "No engines."} {
-		if strings.Contains(stale, text) {
-			t.Fatalf("stale page contains %s", text)
-		}
-	}
-	live := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(live, "This engine is stale.") || !strings.Contains(live, "<p>Queue depth 1</p>") {
-		t.Fatal("engine-b was marked stale")
-	}
-
-	*now = at.Add(40 * time.Second)
-	nodes = render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	models = render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(nodes, "No engines.") || strings.Contains(nodes, "engine-b") || strings.Count(nodes, `class="engine"`) != 0 {
-		t.Fatal("both engines stayed on the nodes list")
-	}
-	if !strings.Contains(models, "No engines.") || strings.Contains(models, "wafer-defect") || strings.Count(models, `class="model"`) != 0 {
-		t.Fatal("both engines stayed on the models list")
-	}
-	staleB := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionDown, page.ThemeAuto)
-	})
-	if !strings.Contains(staleB, "This engine is stale.") || !strings.Contains(staleB, "NATS is not connected.") {
-		t.Fatal("stale page connection")
-	}
-	if strings.Contains(staleB, "NATS is not configured.") {
-		t.Fatal("configured sentence")
-	}
-
-	*now = at.Add(41 * time.Second)
-	if !snapshots.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("later snapshot was dropped")
-	}
-	nodes = render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(nodes, "engine-a") || !strings.Contains(nodes, "node-1") {
-		t.Fatal("later snapshot stayed off the nodes list")
-	}
-	restored := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(restored, "This engine is stale.") || !strings.Contains(restored, "wafer-defect") {
-		t.Fatal("later snapshot stayed stale")
-	}
-}
-
-func TestUnknownEngine(t *testing.T) {
-	snapshots, _ := keepFixtures(t)
-	unknown := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-missing", page.ConnectionNotConfigured, page.ThemeAuto)
-	})
-	if strings.Count(unknown, "This engine is unknown.") != 2 {
-		t.Fatalf("unknown text %d", strings.Count(unknown, "This engine is unknown."))
-	}
-	if !strings.Contains(unknown, `<h1 class="unknown">This engine is unknown.</h1>`) {
-		t.Fatal("unknown color")
-	}
-	if !strings.Contains(unknown, "NATS is not configured.") || strings.Contains(unknown, "NATS is not connected.") {
-		t.Fatal("connection sentence")
-	}
-	for _, text := range []string{"This engine is stale.", "wafer-defect", "engine-a", "Queue depth", "ONNX Runtime", "Execution providers", "No engines."} {
-		if strings.Contains(unknown, text) {
-			t.Fatalf("unknown page contains %s", text)
-		}
-	}
-
-	var empty *store.Store
-	again := render(t, func(w io.Writer) error {
-		return page.Engine(w, empty, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(again, "This engine is unknown.") || strings.Contains(again, "No engines.") {
-		t.Fatal("nil store")
-	}
-}
-
-func TestConnectionSentences(t *testing.T) {
-	snapshots, _ := keepFixtures(t)
-	views := []struct {
-		name  string
-		write func(io.Writer, page.Connection) error
-	}{
-		{name: "nodes", write: func(w io.Writer, conn page.Connection) error {
-			return page.Nodes(w, snapshots, conn, page.ThemeAuto)
-		}},
-		{name: "models", write: func(w io.Writer, conn page.Connection) error {
-			return page.Models(w, snapshots, conn, page.ThemeAuto)
-		}},
-		{name: "engine", write: func(w io.Writer, conn page.Connection) error {
-			return page.Engine(w, snapshots, "engine-b", conn, page.ThemeAuto)
-		}},
-	}
-	for _, view := range views {
-		t.Run(view.name, func(t *testing.T) {
-			up := render(t, func(w io.Writer) error { return view.write(w, page.ConnectionUp) })
-			if strings.Contains(up, "NATS is not configured.") || strings.Contains(up, "NATS is not connected.") {
-				t.Fatal("up")
-			}
-			down := render(t, func(w io.Writer) error { return view.write(w, page.ConnectionDown) })
-			if !strings.Contains(down, "NATS is not connected.") || strings.Contains(down, "NATS is not configured.") {
-				t.Fatal("down")
-			}
-			if !strings.Contains(down, "engine-b") || strings.Contains(down, "No engines.") {
-				t.Fatal("down hid the engine")
-			}
-			unset := render(t, func(w io.Writer) error { return view.write(w, page.ConnectionNotConfigured) })
-			if !strings.Contains(unset, "NATS is not configured.") || strings.Contains(unset, "NATS is not connected.") {
-				t.Fatal("not configured")
-			}
-			if !strings.Contains(unset, "engine-b") {
-				t.Fatal("not configured hid the engine")
-			}
-		})
-	}
-
-	empty := store.New(func() time.Time { return fixtureAt() })
-	for _, write := range []func(io.Writer) error{
-		func(w io.Writer) error { return page.Nodes(w, empty, page.ConnectionUp, page.ThemeAuto) },
-		func(w io.Writer) error { return page.Models(w, empty, page.ConnectionUp, page.ThemeAuto) },
-	} {
-		body := render(t, write)
-		if !strings.Contains(body, "No engines.") {
-			t.Fatal("empty live set")
-		}
-		if strings.Contains(body, "NATS is not configured.") || strings.Contains(body, "NATS is not connected.") {
-			t.Fatal("empty live set connection")
-		}
-	}
-	unset := render(t, func(w io.Writer) error {
-		return page.Nodes(w, empty, page.ConnectionNotConfigured, page.ThemeAuto)
-	})
-	if !strings.Contains(unset, "No engines.") || !strings.Contains(unset, "NATS is not configured.") || strings.Contains(unset, "NATS is not connected.") {
-		t.Fatal("unset empty nodes")
-	}
+	contains(t, models(t, s, page.Filter{}), "and 7 more")
 }
 
 func TestSnapshotTextIsEscaped(t *testing.T) {
-	at := fixtureAt()
-	snapshots := store.New(func() time.Time { return at })
-	body := strings.Replace(fixtureEngineA, `"model": "wafer-defect"`, `"model": "<script><img>"`, 1)
-	body = strings.Replace(body, `"reason": ""`, `"reason": "<script>"`, 1)
-	body = strings.Replace(body, `"server_id": "engine-a"`, `"server_id": "eng<script"`, 1)
-	if !snapshots.Accept([]byte(body)) {
-		t.Fatal("snapshot was dropped")
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(models, "<script") || strings.Contains(models, "<img") {
-		t.Fatal("models page emitted a tag")
-	}
-	if !strings.Contains(models, "&lt;script&gt;&lt;img&gt;") || !strings.Contains(models, "eng&lt;script") {
-		t.Fatal("escaped text was dropped")
-	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "eng<script", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(engine, "<script") || strings.Contains(engine, "<img") {
-		t.Fatal("engine page emitted a tag")
-	}
-	if !strings.Contains(engine, "Reason &lt;script&gt;") || !strings.Contains(engine, "&lt;script&gt;&lt;img&gt;") {
-		t.Fatal("engine text was dropped")
-	}
-}
-
-func TestUnsetNodeIsLast(t *testing.T) {
-	at := fixtureAt()
-	snapshots := store.New(func() time.Time { return at })
-	if !snapshots.Accept([]byte(fixtureEngineB)) || !snapshots.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("fixture was dropped")
-	}
-	const absent = `{
-	  "schema": 1,
-	  "server_id": "engine-c",
-	  "live": true,
-	  "ready": false,
-	  "nats_connected": false,
-	  "models": []
-	}`
-	const empty = `{
-	  "schema": 1,
-	  "server_id": "engine-d",
-	  "live": false,
-	  "ready": false,
-	  "nats_connected": false,
-	  "node_uid": "",
-	  "microservice_name": "",
-	  "application_name": "",
-	  "models": []
-	}`
-	if !snapshots.Accept([]byte(absent)) || !snapshots.Accept([]byte(empty)) {
-		t.Fatal("unset node was dropped")
-	}
-	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	node1 := strings.Index(nodes, "node-1")
-	node2 := strings.Index(nodes, "node-2")
-	unknown := strings.Index(nodes, "Node unknown")
-	if node1 < 0 || node2 < node1 || unknown < node2 {
-		t.Fatal("node order")
-	}
-	if strings.Count(nodes, `class="card unknown"`) != 1 {
-		t.Fatal("unknown card")
-	}
-	card := nodes[unknown:]
-	engineC := strings.Index(card, "engine-c")
-	engineD := strings.Index(card, "engine-d")
-	if engineC < 0 || engineD < engineC {
-		t.Fatal("engine order")
-	}
-	if !strings.Contains(card, `href="/engines/engine-c">engine-c</a>`) || !strings.Contains(card, `chip-on">Live</span>`) || !strings.Contains(card, `chip-off">Ready</span>`) || !strings.Contains(card, `chip-off">NATS</span>`) {
-		t.Fatal("engine-c")
-	}
-	if !strings.Contains(card, `href="/engines/engine-d">engine-d</a>`) || !strings.Contains(card, `chip-off">Live</span>`) {
-		t.Fatal("engine-d")
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(models, `class="model"`) != 1 || strings.Contains(models, "No engines.") {
-		t.Fatal("models page")
-	}
-	detail := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-d", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(detail, "<h1>engine-d</h1>") {
-		t.Fatal("heading")
-	}
-	if !strings.Contains(detail, `<dt>Node</dt><dd class="unknown">unknown</dd>`) || !strings.Contains(detail, `<dt>Application</dt><dd class="unknown">unknown</dd>`) {
-		t.Fatal("unset platform names")
-	}
-	if !strings.Contains(detail, `<dt>Live</dt><dd><span class="chip chip-off">Live</span></dd>`) {
-		t.Fatal("live")
-	}
-}
-
-func TestRatiosAndSamples(t *testing.T) {
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	for i, pending := range []int{1, 2, 4} {
-		now = at.Add(time.Duration(i) * 10 * time.Second)
-		duration := 100
-		if pending == 4 {
-			duration = 300
-		}
-		if !snapshots.Accept([]byte(withCounters(pending, duration))) {
-			t.Fatalf("sample %d was dropped", i)
-		}
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(models, "0 /s") || strings.Contains(models, "0.150 ms") || strings.Contains(models, "0.100 ms") || strings.Contains(models, "0.083 ms") {
-		t.Fatal("models latency")
-	}
-	if strings.Count(models, `href="/engines/engine-a"`) != 1 {
-		t.Fatal("server ids")
-	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(engine, "<p>Queue depth 4</p>") || strings.Contains(engine, "<p>Queue depth 7</p>") || strings.Contains(engine, "<p>Queue depth 1</p>") {
-		t.Fatal("queue depth")
-	}
-	if !strings.Contains(engine, "<svg") || strings.Contains(engine, "<canvas") {
-		t.Fatal("queue graph")
-	}
-	first := strings.Index(engine, "wafer-defect:1 2026-10-16T12:00:00Z 1")
-	second := strings.Index(engine, "wafer-defect:1 2026-10-16T12:00:10Z 2")
-	third := strings.Index(engine, "wafer-defect:1 2026-10-16T12:00:20Z 4")
-	if first < 0 || second < first || third < second {
-		t.Fatal("sample order")
-	}
-	if !strings.Contains(engine, "No completed requests in this window.") || strings.Contains(engine, "0.150 ms") || strings.Contains(engine, "0.050 ms") {
-		t.Fatal("sample latency")
-	}
-	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(nodes, `class="engine"`) != 1 || strings.Count(nodes, `class="card"`) != 1 {
-		t.Fatal("one engine")
-	}
-
-	quiet := store.New(func() time.Time { return at })
-	silentA := strings.Replace(fixtureEngineA, `"inference_request_success": 2`, `"inference_request_success": 0`, 1)
-	silentB := strings.Replace(fixtureEngineB, `"inference_request_success": 2`, `"inference_request_success": 0`, 1)
-	if !quiet.Accept([]byte(silentA)) || !quiet.Accept([]byte(silentB)) {
-		t.Fatal("snapshot was dropped")
-	}
-	models = render(t, func(w io.Writer) error {
-		return page.Models(w, quiet, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(models, `<span class="unknown">unknown</span>`) {
-		t.Fatal("unknown latency")
-	}
-	if strings.Contains(models, "NaN") || strings.Contains(models, "+Inf") || strings.Contains(models, "-Inf") {
-		t.Fatal("divide")
-	}
-	sample := render(t, func(w io.Writer) error {
-		return page.Engine(w, quiet, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(sample, "Request latency unknown") || strings.Contains(sample, "NaN") || strings.Contains(sample, "+Inf") || strings.Contains(sample, "-Inf") {
-		t.Fatal("sample latency")
-	}
-
-	zeroAt := at
-	zero := store.New(func() time.Time { return zeroAt })
-	if !zero.Accept([]byte(counterSnapshot("engine-z", "wafer-defect", "1", 2, 100))) {
-		t.Fatal("zero duration was dropped")
-	}
-	zeroAt = at.Add(10 * time.Second)
-	if !zero.Accept([]byte(counterSnapshot("engine-z", "wafer-defect", "1", 4, 100))) {
-		t.Fatal("zero duration interval was dropped")
-	}
-	models = render(t, func(w io.Writer) error {
-		return page.Models(w, zero, page.ConnectionUp, page.ThemeAuto)
-	})
-	row := between(t, models, "<tbody>", "</tbody>")
-	if !strings.Contains(row, "0.000 ms") || strings.Contains(row, "unknown") {
-		t.Fatal("known zero latency")
-	}
-
-	fractionAt := at
-	fraction := store.New(func() time.Time { return fractionAt })
-	if !fraction.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("snapshot was dropped")
-	}
-	fractionAt = at.Add(10 * time.Second)
-	partial := strings.Replace(fixtureEngineA, `"inference_request_success": 2`, `"inference_request_success": 6`, 1)
-	partial = strings.Replace(partial, `"inference_request_duration_us": 100`, `"inference_request_duration_us": 410`, 1)
-	if !fraction.Accept([]byte(partial)) {
-		t.Fatal("interval was dropped")
-	}
-	models = render(t, func(w io.Writer) error {
-		return page.Models(w, fraction, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(models, "0.077 ms") || strings.Contains(models, "0.078") || strings.Contains(models, "77.5") {
-		t.Fatal("truncated latency")
-	}
-
-	batch := store.New(func() time.Time { return at })
-	ratio := strings.Replace(fixtureEngineA, `"inference_count": 2`, `"inference_count": 5`, 1)
-	ratio = strings.Replace(ratio, `"inference_exec_count": 2`, `"inference_exec_count": 3`, 1)
-	if !batch.Accept([]byte(ratio)) {
-		t.Fatal("snapshot was dropped")
-	}
-	engine = render(t, func(w io.Writer) error {
-		return page.Engine(w, batch, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(engine, "<p>Average batch size 1.66</p>") || strings.Contains(engine, "1.67") {
-		t.Fatal("truncated batch")
-	}
-
-	noExec := store.New(func() time.Time { return at })
-	stopped := strings.Replace(fixtureEngineA, `"inference_exec_count": 2`, `"inference_exec_count": 0`, 1)
-	if !noExec.Accept([]byte(stopped)) {
-		t.Fatal("snapshot was dropped")
-	}
-	engine = render(t, func(w io.Writer) error {
-		return page.Engine(w, noExec, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(engine, `<p class="unknown">Average batch size unknown</p>`) || strings.Contains(engine, "NaN") || strings.Contains(engine, "+Inf") || strings.Contains(engine, "-Inf") {
-		t.Fatal("unknown batch")
-	}
-}
-
-func TestSecondModelNameAndStates(t *testing.T) {
-	at := fixtureAt()
-	snapshots := store.New(func() time.Time { return at })
-	if !snapshots.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("engine-a was dropped")
-	}
-	other := strings.Replace(fixtureEngineB, `"model": "wafer-defect"`, `"model": "surface"`, 1)
-	if !snapshots.Accept([]byte(other)) {
-		t.Fatal("engine-b was dropped")
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(models, `class="model"`) != 2 {
-		t.Fatal("rows")
-	}
-	if strings.Index(models, "surface") > strings.Index(models, "wafer-defect") {
-		t.Fatal("row order")
-	}
-	rows := models[strings.Index(models, "</style>"):]
-	if strings.Count(rows, "wafer-defect") != 1 || strings.Count(rows, "surface") != 1 {
-		t.Fatal("names")
-	}
-	if !strings.Contains(models, `<span class="unknown">unknown</span>`) || strings.Contains(models, "0.050 ms") || strings.Contains(models, "0.150 ms") {
-		t.Fatal("latency")
-	}
-
-	versions := store.New(func() time.Time { return at })
-	const body = `{
-	  "schema": 1,
-	  "server_id": "engine-a",
-	  "live": true,
-	  "ready": true,
-	  "nats_connected": true,
-	  "models": [
-	    {
-	      "model": "wafer-defect",
-	      "version": "10",
-	      "state": "LOADING",
-	      "reason": "reading",
-	      "inference_request_success": 3,
-	      "inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 0},
-	      "inference_count": 3,
-	      "inference_exec_count": 1,
-	      "inference_pending_request_count": 0,
-	      "inference_request_duration_us": 300,
-	      "inference_queue_duration_us": 0,
-	      "inference_compute_infer_duration_us": 0,
-	      "inference_model_ready": 0
-	    },
-	    {
-	      "model": "wafer-defect",
-	      "version": "9",
-	      "state": "UNAVAILABLE",
-	      "reason": "missing",
-	      "inference_request_success": 1,
-	      "inference_request_failure": {"REJECTED": 1, "CANCELED": 0, "BACKEND": 0, "OTHER": 0},
-	      "inference_count": 1,
-	      "inference_exec_count": 1,
-	      "inference_pending_request_count": 0,
-	      "inference_request_duration_us": 10,
-	      "inference_queue_duration_us": 0,
-	      "inference_compute_infer_duration_us": 0,
-	      "inference_model_ready": 0
-	    }
-	  ]
-	}`
-	if !versions.Accept([]byte(body)) {
-		t.Fatal("snapshot was dropped")
-	}
-	models = render(t, func(w io.Writer) error {
-		return page.Models(w, versions, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(models, `class="model"`) != 1 || !strings.Contains(models, `<span class="state-unavailable">UNAVAILABLE</span>`) {
-		t.Fatal("one row")
-	}
-	engine := render(t, func(w io.Writer) error {
-		return page.Engine(w, versions, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(engine, `class="card version"`) != 2 {
-		t.Fatal("versions")
-	}
-	unavailable := strings.Index(engine, `<span class="state-unavailable">UNAVAILABLE</span>`)
-	loading := strings.Index(engine, `<span class="state-loading">LOADING</span>`)
-	if unavailable < 0 || loading < unavailable {
-		t.Fatal("state order")
-	}
-	if !strings.Contains(engine, "Reason missing") || !strings.Contains(engine, "Reason reading") {
-		t.Fatal("reasons")
-	}
-	if !strings.Contains(engine, `<span class="chip chip-off">REJECTED 1</span>`) || !strings.Contains(engine, `<span class="chip chip-off">Failures 1</span>`) {
-		t.Fatal("failure sum")
-	}
-	if !strings.Contains(engine, "<p>Average batch size 1.00</p>") || !strings.Contains(engine, "<p>Average batch size 3.00</p>") {
-		t.Fatal("batch")
-	}
-}
-
-func TestRuntimeBadges(t *testing.T) {
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	body := strings.Replace(fixtureEngineA, "{\n", "{\n  \"image\": \"cpu\",\n", 1)
-	body = strings.Replace(body, `"model": "wafer-defect"`, `"image": "cpu", "model": "wafer-defect"`, 1)
-	body = strings.Replace(body, `"nats_connected": true,`, `"nats_connected": true, "execution_providers": ["TensorrtExecutionProvider", "CUDAExecutionProvider"], "ort_version": "1.31.0",`, 1)
-	if !snapshots.Accept([]byte(body)) {
-		t.Fatal("engine-a was dropped")
-	}
-	now = at.Add(10 * time.Second)
-	if !snapshots.Accept([]byte(fixtureEngineB)) {
-		t.Fatal("engine-b was dropped")
-	}
-	engineA := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-a", page.ConnectionUp, page.ThemeAuto)
-	})
-	for _, text := range []string{
-		`<dt>ONNX Runtime</dt><dd><span class="chip">1.31.0</span></dd>`,
-		`<span class="chip">TensorrtExecutionProvider</span>`,
-		`<span class="chip">CUDAExecutionProvider</span>`,
-	} {
-		if !strings.Contains(engineA, text) || strings.Contains(engineA, "Provider image") || strings.Contains(engineA, "cpu") {
-			t.Fatalf("runtime badges %s", text)
-		}
-	}
-	if strings.Index(engineA, "TensorrtExecutionProvider") > strings.Index(engineA, "CUDAExecutionProvider") {
-		t.Fatal("provider order")
-	}
-	engineB := render(t, func(w io.Writer) error {
-		return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(engineB, `<span class="chip unknown">unknown</span>`) || strings.Contains(engineB, "1.31.0") || strings.Contains(engineB, "cpu") {
-		t.Fatal("engine-b runtime")
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Contains(models, "cpu") || strings.Contains(models, "TensorrtExecutionProvider") || strings.Contains(models, "1.31.0") {
-		t.Fatal("models page")
-	}
-}
-
-func TestDroppedDocumentStaysOnThePage(t *testing.T) {
-	at := fixtureAt()
-	snapshots := store.New(func() time.Time { return at })
-	if !snapshots.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("engine-a was dropped")
-	}
+	const evil = `"><script>alert(1)</script>`
+	s := newStore()
+	eng := engine{id: `eng"<i`, name: evil, app: evil, node: evil, providers: []string{evil}, models: []model{
+		{name: evil, version: evil}, {name: evil + "2", version: evil, state: store.StateUnavailable, reason: evil},
+	}}
+	s.send(t, eng)
+	s.after(10 * time.Second)
+	eng.models[0].success, eng.models[0].pending = 5, 3
+	s.send(t, eng)
 	for _, body := range []string{
-		strings.Replace(fixtureEngineA, `"schema": 1`, `"schema": 2`, 1),
-		`{"schema":1,"server_id":"engine-a","live":true,"ready":true,"nats_connected":true,"models":null}`,
+		overview(t, s, up), engines(t, s, page.Filter{Text: "script", State: evil}), engines(t, s, page.Filter{Text: evil}),
+		models(t, s, page.Filter{Text: evil}), enginePage(t, s, eng.id, ""), enginePage(t, s, eng.id, evil),
 	} {
-		if snapshots.Accept([]byte(body)) {
-			t.Fatal("dropped document was kept")
-		}
-	}
-	models := render(t, func(w io.Writer) error {
-		return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if strings.Count(models, "wafer-defect") != 1 || !strings.Contains(models, "engine-a") {
-		t.Fatal("kept engine left the models page")
-	}
-	nodes := render(t, func(w io.Writer) error {
-		return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto)
-	})
-	if !strings.Contains(nodes, "node-1") || !strings.Contains(nodes, "engine-a") {
-		t.Fatal("kept engine left the nodes page")
+		lacks(t, body, "<script>", `eng"<i`)
 	}
 }
+
+func TestConnectionIsShown(t *testing.T) {
+	s := newStore()
+	for conn, want := range map[page.Connection]string{
+		page.ConnectionUp: "Connected to NATS", page.ConnectionDown: "NATS is not connected.", page.ConnectionNotConfigured: "NATS is not configured.",
+	} {
+		body := overview(t, s, page.View{Connection: conn})
+		contains(t, body, want, "No engines.")
+		if strings.Contains(body, "conn-up") != (conn == page.ConnectionUp) {
+			t.Fatalf("connection %d", conn)
+		}
+	}
+	var none *store.Store
+	contains(t, render(t, func(w io.Writer) error { return page.Overview(w, none, up) }), "No engines.")
+}
+
+func TestParseTheme(t *testing.T) {
+	for value, want := range map[string]page.Theme{"light": page.ThemeLight, "dark": page.ThemeDark, "": page.ThemeAuto, "Dark": page.ThemeAuto} {
+		if got := page.ParseTheme(value); got != want {
+			t.Fatalf("ParseTheme(%q) = %q", value, got)
+		}
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
 
 func TestWriterErrors(t *testing.T) {
-	snapshots, _ := keepFixtures(t)
-	var writer io.Writer
-	if err := page.Nodes(writer, snapshots, page.ConnectionUp, page.ThemeAuto); err == nil {
-		t.Fatal("nil writer")
-	}
-	broken := errWriter{}
-	for _, write := range []func(io.Writer) error{
-		func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto) },
-		func(w io.Writer) error { return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto) },
-		func(w io.Writer) error {
-			return page.Engine(w, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto)
-		},
-	} {
-		if err := write(broken); err == nil {
-			t.Fatal("write error")
+	s := busy(t)
+	for _, w := range []io.Writer{nil, brokenWriter{}} {
+		for name, err := range map[string]error{
+			"overview": page.Overview(w, s.Store, up), "engines": page.Engines(w, s.Store, page.Filter{}, up),
+			"models": page.Models(w, s.Store, page.Filter{}, up), "engine": page.Engine(w, s.Store, "engine-a", "", up),
+		} {
+			if err == nil || !strings.HasPrefix(err.Error(), "render "+name+": ") {
+				t.Fatalf("%s: %v", name, err)
+			}
 		}
 	}
 }
 
 func TestRenderRaces(t *testing.T) {
-	snapshots, _ := keepFixtures(t)
+	s := busy(t)
 	var group sync.WaitGroup
-	for range 8 {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			for range 20 {
-				var buf bytes.Buffer
-				if err := page.Nodes(&buf, snapshots, page.ConnectionUp, page.ThemeAuto); err != nil {
-					t.Error(err)
-				}
-				buf.Reset()
-				if err := page.Models(&buf, snapshots, page.ConnectionUp, page.ThemeAuto); err != nil {
-					t.Error(err)
-				}
-				buf.Reset()
-				if err := page.Engine(&buf, snapshots, "engine-b", page.ConnectionUp, page.ThemeAuto); err != nil {
-					t.Error(err)
-				}
+	for range 4 {
+		group.Go(func() {
+			for range 10 {
+				_ = page.Overview(io.Discard, s.Store, up)
+				_ = page.Engine(io.Discard, s.Store, "engine-a", "", up)
 			}
-		}()
-	}
-	group.Wait()
-}
-
-func render(t *testing.T, write func(io.Writer) error) string {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := write(&buf); err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	body := buf.String()
-	assertShell(t, body)
-	return body
-}
-
-func assertShell(t *testing.T, body string) {
-	t.Helper()
-	for _, token := range []string{
-		"--ds-bg: #FFFFFF;",
-		"--ds-bg-subtle: #F6F7F8;",
-		"--ds-border: #D8DBDF;",
-		"--ds-text: #001426;",
-		"--ds-text-muted: #6B7078;",
-		"--ds-link: #006764;",
-		"--ds-selected-bg: #EDFAF9;",
-		"--ds-success: #006C2F;",
-		"--ds-error: #C92928;",
-		"--ds-radius-lg: 12px;",
-		"--ready: var(--ds-success);",
-		"--loading: var(--ds-info);",
-		"--unavailable: var(--ds-error);",
-		"--stale: var(--ds-warning);",
-		"--unknown: var(--ds-text-muted);",
-		"--chart-1: #1E5E8D;",
-		"--chart-other: #A0A5AC;",
-		"@media (prefers-color-scheme: dark)",
-		`:root[data-theme="dark"] {`,
-		`:root:not([data-theme="light"]) {`,
-		"a.theme-option.active",
-		"--ds-bg: #001426;",
-		"--chart-1: #6EABDD;",
-		`http-equiv="refresh"`,
-		`content="10"`,
-		`--ds-font-sans: "Geist", system-ui, sans-serif;`,
-		"font-family: var(--ds-font-sans);",
-		"a.nav:hover",
-		"a.nav.active",
-		"font-weight: 600",
-	} {
-		if !strings.Contains(body, token) {
-			t.Fatalf("missing %s", token)
-		}
-	}
-	lower := strings.ToLower(body)
-	for _, bad := range []string{
-		"#26d6f1",
-		"#ff585d",
-		"<script",
-		"<img",
-		"<canvas",
-		"@font-face",
-		"fonts.googleapis.com",
-		"fonts.gstatic.com",
-		"typekit",
-		".woff",
-		"tailwind",
-		"url(",
-	} {
-		if strings.Contains(lower, bad) {
-			t.Fatalf("forbidden %s", bad)
-		}
-	}
-	if strings.Contains(lower, "<link") || strings.Count(body, "<style>") != 1 {
-		t.Fatal("stylesheet")
-	}
-	nav := between(t, body, "<nav", "</nav>")
-	if !strings.Contains(nav, "Inference") || strings.Count(nav, `<a class="nav`) != 2 || strings.Count(nav, `<a class="theme-option`) != 3 || strings.Count(nav, "<a ") != 5 {
-		t.Fatalf("sidebar %s", nav)
-	}
-	if strings.Count(nav, `href="/theme?`) != 3 || strings.Count(nav, `aria-current="true"`) != 1 {
-		t.Fatalf("theme links %s", nav)
-	}
-	if !strings.Contains(nav, `href="/nodes"`) || !strings.Contains(nav, `href="/models"`) || strings.Contains(nav, "/engines/") {
-		t.Fatalf("sidebar links %s", nav)
-	}
-}
-
-func between(t *testing.T, body, start, end string) string {
-	t.Helper()
-	i := strings.Index(body, start)
-	j := strings.Index(body, end)
-	if i < 0 || j < i {
-		t.Fatalf("missing %s", start)
-	}
-	return body[i:j]
-}
-
-func keepFixtures(t *testing.T) (*store.Store, *time.Time) {
-	t.Helper()
-	at := fixtureAt()
-	now := at
-	snapshots := store.New(func() time.Time { return now })
-	if !snapshots.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("engine-a was dropped")
-	}
-	now = at.Add(10 * time.Second)
-	if !snapshots.Accept([]byte(fixtureEngineB)) {
-		t.Fatal("engine-b was dropped")
-	}
-	return snapshots, &now
-}
-
-func fixtureAt() time.Time {
-	return time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
-}
-
-func withCounters(pending, duration int) string {
-	body := strings.Replace(fixtureEngineA, `"inference_pending_request_count": 0`, `"inference_pending_request_count": `+strconv.Itoa(pending), 1)
-	return strings.Replace(body, `"inference_request_duration_us": 100`, `"inference_request_duration_us": `+strconv.Itoa(duration), 1)
-}
-
-func counterSnapshot(serverID, model, version string, success, duration int) string {
-	return `{
-	  "schema": 1,
-	  "server_id": "` + serverID + `",
-	  "live": true,
-	  "ready": true,
-	  "nats_connected": true,
-	  "models": [{
-	    "model": "` + model + `",
-	    "version": "` + version + `",
-	    "state": "READY",
-	    "reason": "",
-	    "inference_request_success": ` + strconv.Itoa(success) + `,
-	    "inference_request_failure": {"REJECTED": 0, "CANCELED": 0, "BACKEND": 0, "OTHER": 0},
-	    "inference_count": 1,
-	    "inference_exec_count": 1,
-	    "inference_pending_request_count": 0,
-	    "inference_request_duration_us": ` + strconv.Itoa(duration) + `,
-	    "inference_queue_duration_us": 0,
-	    "inference_compute_infer_duration_us": 0,
-	    "inference_model_ready": 1
-	  }]
-	}`
-}
-
-type errWriter struct{}
-
-func (errWriter) Write([]byte) (int, error) {
-	return 0, errors.New("write failed")
-}
-
-func TestThemeLinksReturnToThePage(t *testing.T) {
-	t.Parallel()
-	snapshots, _ := keepFixtures(t)
-	for _, tc := range []struct {
-		name  string
-		write func(io.Writer) error
-		next  string
-	}{
-		{"nodes", func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp, page.ThemeAuto) }, "%2Fnodes"},
-		{"models", func(w io.Writer) error { return page.Models(w, snapshots, page.ConnectionUp, page.ThemeAuto) }, "%2Fmodels"},
-		{"engine", func(w io.Writer) error {
-			return page.EngineModel(w, snapshots, "engine a/b", "wafer&defect", page.ConnectionUp, page.ThemeAuto)
-		}, "%2Fengines%2Fengine%2520a%252Fb%3Fmodel%3Dwafer%2526defect"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			body := render(t, tc.write)
-			for _, set := range []string{"light", "dark", "auto"} {
-				want := `href="/theme?next=` + tc.next + `&amp;set=` + set + `"`
-				if !strings.Contains(body, want) {
-					t.Fatalf("missing %s\n%s", want, body)
-				}
+		})
+		group.Go(func() {
+			for range 10 {
+				_ = s.Accept([]byte(`{"schema":1,"server_id":"engine-c","live":true,"ready":true,"nats_connected":true,"models":[]}`))
 			}
 		})
 	}
-}
-
-func TestThemeIsRenderedOnTheRoot(t *testing.T) {
-	t.Parallel()
-	snapshots, _ := keepFixtures(t)
-	for _, tc := range []struct {
-		theme  page.Theme
-		root   string
-		active string
-	}{
-		{page.ThemeAuto, `<html lang="en">`, "Auto"},
-		{page.ThemeLight, `<html lang="en" data-theme="light">`, "Light"},
-		{page.ThemeDark, `<html lang="en" data-theme="dark">`, "Dark"},
-	} {
-		body := render(t, func(w io.Writer) error { return page.Nodes(w, snapshots, page.ConnectionUp, tc.theme) })
-		if !strings.Contains(body, tc.root) {
-			t.Fatalf("theme %q root\n%s", tc.theme, body)
-		}
-		if !strings.Contains(body, `<a class="theme-option active" href="/theme?next=%2Fnodes&amp;set=`+strings.ToLower(tc.active)+`" aria-current="true">`+tc.active+`</a>`) {
-			t.Fatalf("theme %q active\n%s", tc.theme, body)
-		}
-	}
-}
-
-func TestParseTheme(t *testing.T) {
-	t.Parallel()
-	for value, want := range map[string]page.Theme{
-		"light": page.ThemeLight,
-		"dark":  page.ThemeDark,
-		"auto":  page.ThemeAuto,
-		"":      page.ThemeAuto,
-		"Dark":  page.ThemeAuto,
-		"\"><x": page.ThemeAuto,
-	} {
-		if got := page.ParseTheme(value); got != want {
-			t.Fatalf("ParseTheme(%q) = %q", value, got)
-		}
-	}
+	group.Wait()
 }

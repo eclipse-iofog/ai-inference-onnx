@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,46 @@ func TestSnapshotSchema(t *testing.T) {
 	requireValue(t, samples, nameCompute, labels("my.model", "1"), float64(got.Compute))
 	requireValue(t, samples, nameReady, labels("my.model", "1"), float64(got.Ready))
 	requireValue(t, samples, nameFailure, failureLabels("my.model", "1", ReasonOther), 1)
+}
+
+func TestSnapshotCarriesTheSpreadAndTheLimits(t *testing.T) {
+	reg := New()
+	for _, elapsed := range []time.Duration{400 * time.Microsecond, 3 * time.Millisecond, 4 * time.Millisecond, time.Minute} {
+		reg.Record(ran("add", "1", Request{Success: true, BatchSize: 1, Elapsed: elapsed}))
+	}
+	// A refused request ends at once, so it is not in the spread.
+	reg.Record(Execution{Model: "add", Version: "1", Requests: []Request{{Reason: ReasonRejected}}})
+	reg.Observe([]ModelState{
+		{Model: "add", Version: "1", State: StateReady, LoadTime: 1500 * time.Millisecond},
+		{Model: "idle", Version: "1", State: StateUnavailable, Reason: "missing"},
+	})
+
+	raw := decodeObject(t, mustSnapshot(t, reg, SnapshotMeta{ServerID: "engine-1", Live: true}))
+	for _, name := range []string{nameQueueCapacity, nameBytes, nameBytesLimit} {
+		if _, ok := raw[name]; ok {
+			t.Fatalf("field %s is present before it is set", name)
+		}
+	}
+
+	reg.SetQueueCapacity(64)
+	reg.WatchBytes(func() int64 { return 0 }, 1000)
+	raw = decodeObject(t, mustSnapshot(t, reg, SnapshotMeta{ServerID: "engine-1", Live: true}))
+	for name, want := range map[string]string{
+		nameQueueCapacity: "64", nameBytes: "0", nameBytesLimit: "1000",
+		"inference_request_seconds_le": "[0.0005,0.001,0.0025,0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10,30]",
+	} {
+		if string(raw[name]) != want {
+			t.Fatalf("%s is %s, want %s", name, raw[name], want)
+		}
+	}
+	add := mustModel(t, reg, "add", "1")
+	if want := []uint64{1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4}; !slices.Equal(add.RequestBuckets, want) || add.LoadTime != 1.5 {
+		t.Fatalf("buckets %v, load time %g", add.RequestBuckets, add.LoadTime)
+	}
+	idle := mustModel(t, reg, "idle", "1")
+	if !slices.Equal(idle.RequestBuckets, make([]uint64, 16)) || idle.LoadTime != 0 {
+		t.Fatalf("model without requests %+v", idle)
+	}
 }
 
 func TestSnapshotEmptyModels(t *testing.T) {
@@ -169,6 +210,9 @@ func TestSnapshotKeepsCountersAcrossLoading(t *testing.T) {
 	reg.Record(ran("add", "1", Request{Success: true, BatchSize: 1}))
 	reg.Observe([]ModelState{{Model: "add", Version: "1", State: StateReady}})
 	reg.Observe([]ModelState{{Model: "add", Version: "1", State: StateLoading, Reason: "model is loading"}})
+	if text := scrape(t, reg); !strings.Contains(text, `inference_model_reload_failure{model="add"} 0`) {
+		t.Fatalf("no reload series before the first failure:\n%s", text)
+	}
 	loading := mustModel(t, reg, "add", "1")
 	if loading.Success != 1 || loading.Ready != 0 || loading.State != string(StateLoading) {
 		t.Fatalf("loading %+v", loading)
@@ -177,6 +221,12 @@ func TestSnapshotKeepsCountersAcrossLoading(t *testing.T) {
 	ready := mustModel(t, reg, "add", "1")
 	if ready.Success != 1 || ready.Ready != 1 {
 		t.Fatalf("ready again %+v", ready)
+	}
+	for _, total := range []uint64{1, 2, 1, 3} {
+		reg.Observe([]ModelState{{Model: "add", Version: "1", State: StateReady, Reason: "broken file", ReloadFailures: total}})
+	}
+	if body, err := reg.expose(); err != nil || !strings.Contains(string(body), `inference_model_reload_failure{model="add"} 3`) {
+		t.Fatalf("reload failures: %v\n%s", err, body)
 	}
 	reg.Observe(nil)
 	body := mustSnapshot(t, reg, SnapshotMeta{ServerID: "engine-1", Live: true})

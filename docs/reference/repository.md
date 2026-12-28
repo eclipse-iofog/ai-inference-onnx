@@ -53,7 +53,7 @@ Config may select every version, the latest of N, or a specific list. The policy
 
 This directory has no ONNX file. `POST /v2/repository/index` lists it `UNAVAILABLE` with reason `no ONNX model in directory`. `GET /v2/models` does not list it. It does not clear server ready while another model is `READY`.
 
-Server ready means at least one ONNX model is `READY`. When the only model is `LOADING` or `UNAVAILABLE`, server ready is false. Server live means the process can answer.
+Server ready means at least one ONNX model is `READY`. When the only model is `LOADING` or `UNAVAILABLE`, server ready is false. Server live means the process can answer. The ports open before the models load, so live does not wait for a model.
 
 ## Which file is chosen
 
@@ -77,7 +77,7 @@ Removing a named directory makes the model not ready. Editing a file inside the 
 
 ## Reload
 
-Replacing the chosen ONNX file, its `.onnx.data` sibling, `config.pbtxt`, or the `knowledge` name file loads that model again. The model is `LOADING` until the new session is open. The in-flight batch finishes on the old session. A request that was waiting is not run on the new session.
+Replacing the chosen ONNX file, its `.onnx.data` sibling, or the `knowledge` name file loads that model again. The old model serves until the new one is open, and stays when the new files cannot load. A batch size, a queue delay, or a number of parallel runs that changes in `config.pbtxt` applies without a load. With `modelReload: close-first`, the old model closes first and the model is `LOADING` until the new session is open.
 
 The filesystem watch waits 100 ms after the last change for that model, then loads. Every 30 seconds the process compares identity: inode, size, and modification time. The bytes are not hashed. The presence of each named knowledge directory is part of identity. Rewriting the name file with the same names, while those directories stay, is the same model. The sequence is in [Read a reload](../user-guide/reload.md).
 

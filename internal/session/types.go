@@ -1,6 +1,10 @@
 package session
 
-import "github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
+import (
+	"time"
+
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/ort"
+)
 
 // State is the load state of one model directory.
 type State string
@@ -21,7 +25,10 @@ const (
 	StatusMissing = 404
 )
 
-const reasonLoading = "model is loading"
+const (
+	reasonLoading  = "model is loading"
+	reasonReplaced = "model was replaced, send the request again"
+)
 
 // StateFunc is called after a model state is stored.
 // name is the model directory. state is the stored state.
@@ -39,9 +46,17 @@ type Config struct {
 	IntraOp int
 	// InterOp is the inter-op thread count passed to each session, including zero.
 	InterOp int
+	// ParallelRuns is how many runs of one model version may be active at a time, for models whose file does not say.
+	// Zero is automatic: Cores divided by the intra-op threads on the CPU, and one on an accelerator.
+	ParallelRuns int
+	// Cores is how many cores the process may use. It is only read when ParallelRuns is zero.
+	Cores int
 	// Providers is the execution provider chain for this load.
 	// The loader passes it through unchanged.
 	Providers []ort.Provider
+	// CloseFirst closes the old sessions of a changed model before the new ones are opened.
+	// Otherwise the old ones serve until the new ones are open, and stay when the new files cannot be loaded.
+	CloseFirst bool
 	// OnState is called after a model state is stored.
 	// A nil function does nothing.
 	OnState StateFunc
@@ -104,8 +119,12 @@ type CatalogModel struct {
 	Name string
 	// State is ready, loading, or unavailable.
 	State State
-	// Reason is empty when State is ready.
+	// Reason is empty when State is ready, unless new files could not be loaded and the old model still serves.
 	Reason string
+	// ReloadFailures counts the changes of this model that could not be loaded while the old model kept serving.
+	ReloadFailures uint64
+	// Detail is the full load error when Reason leaves file paths out. It is for the log and not for callers.
+	Detail string
 	// QueueDelayMicroseconds is the queue delay from the model file when the file sets one.
 	QueueDelayMicroseconds uint64
 	// QueueDelaySet reports whether the model file set a queue delay.
@@ -126,6 +145,14 @@ type CatalogVersion struct {
 	Outputs []CatalogTensor
 	// MaxBatchSize is the recorded batch cap. Zero means requests are not stacked.
 	MaxBatchSize int
+	// ParallelRuns is how many runs of this version may be active at a time. Zero means no session is open.
+	ParallelRuns int
+	// Threads is the intra-op thread count of the open session. Zero is the runtime default.
+	Threads int
+	// LoadTime is how long the open session took to load and warm up. Zero means no session is open.
+	LoadTime time.Duration
+	// Revision changes when the inputs or outputs change. Zero means no session is open.
+	Revision uint64
 }
 
 // CatalogTensor is one input or output in a model signature.
@@ -166,6 +193,8 @@ type Input struct {
 type Output struct {
 	// Name is the model output name.
 	Name string
+	// Datatype is the wire datatype.
+	Datatype string
 	// Shape is the concrete shape returned by the run.
 	Shape []int64
 	// Buffer is a copy of the runtime output. Release returns it to the pool.

@@ -74,7 +74,7 @@ func TestInlineInferRefusals(t *testing.T) {
 		{name: "unknown model", subject: "inference.v2.models.missing.infer", body: addJSONBody("x"), status: 404},
 		{name: "above the payload limit", subject: "inference.v2.models.add.infer", body: oversized, status: 400, text: payloadTooLarge},
 		{name: "loading", subject: "inference.v2.models.loading.infer", body: addJSONBody("x"), status: 503, text: "model is loading"},
-		{name: "unavailable", subject: "inference.v2.models.broken.infer", body: addJSONBody("x"), status: 400, text: "model file could not be opened"},
+		{name: "unavailable", subject: "inference.v2.models.broken.infer", body: addJSONBody("x"), status: 503, text: "model file could not be opened"},
 		{name: "object store", subject: "inference.v2.models.add.infer", header: nats.Header{HeaderTransfer: []string{"object-store"}}, body: addJSONBody("x"), status: 400, text: `Inference-Transfer "object-store" is not supported`},
 		{name: "rendezvous without a suffix length", subject: "inference.v2.models.add.infer", header: nats.Header{HeaderTransfer: []string{"rendezvous"}}, body: addJSONBody("x"), status: 400, text: suffixLengthInvalid},
 		{name: "two transfers", subject: "inference.v2.models.add.infer", header: nats.Header{HeaderTransfer: []string{"a", "b"}}, body: addJSONBody("x"), status: 400, text: transferRepeated},
@@ -190,6 +190,18 @@ func TestStaticModeDoesNotApplyToNATS(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Fatalf("log contains %q:\n%s", secret, out)
 		}
+	}
+}
+
+func TestInfinityOutputAsJSON(t *testing.T) {
+	url := startServer(t, 0)
+	serve(t, url, Config{Catalog: readyAdd(), Runner: &fakeRunner{}, MaxPayloadBytes: 1 << 20})
+	// The sum of these values is larger than an FP32 can hold.
+	body := []byte(`{"inputs":[{"name":"A","shape":[2,3],"datatype":"FP32","data":[3e38,1,1,1,1,1]},{"name":"B","shape":[2,3],"datatype":"FP32","data":[3e38,2,2,2,2,2]}]}`)
+	got := request(t, connect(t, url), "inference.v2.models.add.infer", nil, body)
+	wantStatus(t, got, 400)
+	if !strings.Contains(string(got.body), "ask for binary output") {
+		t.Fatalf("body %q", got.body)
 	}
 }
 

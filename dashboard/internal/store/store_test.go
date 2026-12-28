@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,7 +96,7 @@ func keepEngineA(t *testing.T) *Store {
 	return s
 }
 
-func TestFixturesShareOneLatency(t *testing.T) {
+func TestFixturesAreKept(t *testing.T) {
 	s := keepFixtures(t)
 	engines := s.Engines()
 	if len(engines) != 2 {
@@ -114,9 +115,6 @@ func TestFixturesShareOneLatency(t *testing.T) {
 	}
 	if len(a.Samples) != 1 || !a.Samples[0].At.Equal(fixtureAt()) {
 		t.Fatalf("engine-a samples %d", len(a.Samples))
-	}
-	if !a.Samples[0].Latency.Known || a.Samples[0].Latency.Whole() != 50 {
-		t.Fatalf("engine-a sample latency %+v", a.Samples[0].Latency)
 	}
 	if len(a.Models) != 1 {
 		t.Fatalf("engine-a models %d", len(a.Models))
@@ -140,9 +138,6 @@ func TestFixturesShareOneLatency(t *testing.T) {
 	if len(b.Samples) != 1 || !b.Samples[0].At.Equal(fixtureAt().Add(10*time.Second)) {
 		t.Fatal("engine-b receipt")
 	}
-	if !b.Samples[0].Latency.Known || b.Samples[0].Latency.Whole() != 150 {
-		t.Fatalf("engine-b sample latency %+v", b.Samples[0].Latency)
-	}
 	modelB := b.Models[0]
 	if modelB.Pending != 1 || modelB.Failure.Other != 1 || modelB.Failure.Sum() != 1 {
 		t.Fatalf("engine-b failure %+v pending %d", modelB.Failure, modelB.Pending)
@@ -153,60 +148,6 @@ func TestFixturesShareOneLatency(t *testing.T) {
 	batchB := modelB.BatchSize()
 	if !batchB.Known || batchB.Numerator != 8 || batchB.Divisor != 2 || batchB.Whole() != 4 {
 		t.Fatalf("engine-b batch %+v", batchB)
-	}
-
-	rows := s.Models()
-	if len(rows) != 1 {
-		t.Fatalf("rows %d", len(rows))
-	}
-	row := rows[0]
-	if row.Name != "wafer-defect" {
-		t.Fatalf("name %s", row.Name)
-	}
-	if len(row.ServerIDs) != 2 || row.ServerIDs[0] != "engine-a" || row.ServerIDs[1] != "engine-b" {
-		t.Fatalf("server ids %v", row.ServerIDs)
-	}
-	if !row.Latency.Known || row.Latency.Numerator != 400 || row.Latency.Divisor != 4 || row.Latency.Whole() != 100 {
-		t.Fatalf("latency %+v", row.Latency)
-	}
-
-	nodes := s.Nodes()
-	if len(nodes) != 2 || nodes[0].NodeUID != "node-1" || nodes[1].NodeUID != "node-2" {
-		t.Fatalf("nodes %+v", nodeIDs(nodes))
-	}
-	if len(nodes[0].Engines) != 1 || nodes[0].Engines[0].ServerID != "engine-a" {
-		t.Fatal("node-1 engines")
-	}
-	if len(nodes[1].Engines) != 1 || nodes[1].Engines[0].ServerID != "engine-b" {
-		t.Fatal("node-2 engines")
-	}
-}
-
-func TestSecondModelNameIsAnotherRow(t *testing.T) {
-	at := fixtureAt()
-	s := New(func() time.Time { return at })
-	if !s.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("engine-a was dropped")
-	}
-	other := strings.Replace(fixtureEngineB, `"model": "wafer-defect"`, `"model": "surface"`, 1)
-	if !s.Accept([]byte(other)) {
-		t.Fatal("engine-b was dropped")
-	}
-	rows := s.Models()
-	if len(rows) != 2 {
-		t.Fatalf("rows %d", len(rows))
-	}
-	if rows[0].Name != "surface" || len(rows[0].ServerIDs) != 1 || rows[0].ServerIDs[0] != "engine-b" {
-		t.Fatalf("surface %+v", rows[0])
-	}
-	if !rows[0].Latency.Known || rows[0].Latency.Whole() != 150 {
-		t.Fatalf("surface latency %+v", rows[0].Latency)
-	}
-	if rows[1].Name != "wafer-defect" || len(rows[1].ServerIDs) != 1 || rows[1].ServerIDs[0] != "engine-a" {
-		t.Fatalf("wafer %+v", rows[1])
-	}
-	if !rows[1].Latency.Known || rows[1].Latency.Whole() != 50 {
-		t.Fatalf("wafer latency %+v", rows[1].Latency)
 	}
 }
 
@@ -239,10 +180,6 @@ func TestOneServerIDIsOneEngine(t *testing.T) {
 	if eng.Models[0].Pending != 7 {
 		t.Fatalf("newest pending %d", eng.Models[0].Pending)
 	}
-	rows := s.Models()
-	if len(rows) != 1 || len(rows[0].ServerIDs) != 1 {
-		t.Fatalf("rows %+v", rows)
-	}
 }
 
 func TestDroppedDocumentLeavesTheEngine(t *testing.T) {
@@ -267,10 +204,30 @@ func TestDroppedDocumentLeavesTheEngine(t *testing.T) {
 			if fresh.Accept(tc.body) {
 				t.Fatal("dropped document was kept on an empty store")
 			}
-			if _, status := fresh.Lookup("engine-a"); status != StatusUnknown {
-				t.Fatalf("status %d", status)
+			if _, ok := fresh.Lookup("engine-a"); ok {
+				t.Fatal("an unknown engine was found")
 			}
 		})
+	}
+}
+
+func TestOldSnapshotsAreDropped(t *testing.T) {
+	at := fixtureAt()
+	now := at
+	s := New(func() time.Time { return now })
+	for i := range 200 {
+		now = at.Add(time.Duration(i) * 10 * time.Second)
+		if !s.Accept(withPending(i)) {
+			t.Fatalf("sample %d was dropped", i)
+		}
+	}
+	eng, ok := s.Lookup("engine-a")
+	// 15 minutes are 90 steps, which need 91 snapshots.
+	if !ok || len(eng.Samples) < 91 || len(eng.Samples) > 92 {
+		t.Fatalf("samples %d", len(eng.Samples))
+	}
+	if eng.Samples[len(eng.Samples)-1].Models[0].Pending != 199 || !eng.LastAt.Equal(now) {
+		t.Fatal("newest sample")
 	}
 }
 
@@ -278,117 +235,184 @@ func TestSampleLimitDropsOldest(t *testing.T) {
 	at := fixtureAt()
 	now := at
 	s := New(func() time.Time { return now })
-	for i := range 360 {
+	for i := range sampleLimit + 1 {
 		now = at.Add(time.Duration(i) * time.Millisecond)
 		if !s.Accept(withPending(i)) {
 			t.Fatalf("sample %d was dropped", i)
 		}
 	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusLive || len(eng.Samples) != 360 {
-		t.Fatalf("status %d samples %d", status, len(eng.Samples))
+	eng, ok := s.Lookup("engine-a")
+	if !ok || len(eng.Samples) != sampleLimit {
+		t.Fatalf("samples %d", len(eng.Samples))
 	}
-	if eng.Samples[0].Models[0].Pending != 0 || eng.Samples[359].Models[0].Pending != 359 {
-		t.Fatalf("ends %d %d", eng.Samples[0].Models[0].Pending, eng.Samples[359].Models[0].Pending)
-	}
-
-	now = at.Add(360 * time.Millisecond)
-	if !s.Accept(withPending(360)) {
-		t.Fatal("sample 360 was dropped")
-	}
-	eng, status = s.Lookup("engine-a")
-	if status != StatusLive || len(eng.Samples) != 360 {
-		t.Fatalf("after limit status %d samples %d", status, len(eng.Samples))
-	}
-	if eng.Samples[0].Models[0].Pending != 1 {
-		t.Fatalf("oldest pending %d", eng.Samples[0].Models[0].Pending)
-	}
-	if eng.Samples[359].Models[0].Pending != 360 {
-		t.Fatalf("newest pending %d", eng.Samples[359].Models[0].Pending)
-	}
-	if !eng.Samples[0].At.Equal(at.Add(time.Millisecond)) {
-		t.Fatal("oldest receipt was kept")
-	}
-	if len(s.Engines()) != 1 {
-		t.Fatal("sample limit split the engine")
+	if eng.Samples[0].Models[0].Pending != 1 || eng.Samples[sampleLimit-1].Models[0].Pending != sampleLimit {
+		t.Fatalf("ends %d %d", eng.Samples[0].Models[0].Pending, eng.Samples[sampleLimit-1].Models[0].Pending)
 	}
 }
 
-func TestEngineIsLiveAt29SecondsAndStaleAt30(t *testing.T) {
+func TestEngineLimitReplacesOnlyStaleEngines(t *testing.T) {
+	at := fixtureAt()
+	now := at
+	s := New(func() time.Time { return now })
+	accept := func(id string) bool { return s.Accept([]byte(counterSnapshot(id, "wafer-defect", "1", 1, 10))) }
+	for i := range engineLimit {
+		if i == 1 {
+			now = at.Add(5 * time.Second)
+		}
+		if !accept("engine-" + strconv.Itoa(i)) {
+			t.Fatalf("engine %d was dropped", i)
+		}
+	}
+	if accept("one-more") {
+		t.Fatal("a live engine was replaced")
+	}
+	now = at.Add(31 * time.Second)
+	if !accept("one-more") || accept("two-more") {
+		t.Fatal("only the stale engine must make room")
+	}
+	if _, ok := s.Lookup("engine-0"); ok || len(s.Engines()) != engineLimit {
+		t.Fatalf("engines %d", len(s.Engines()))
+	}
+}
+
+func TestPauseDoesNotMakeAnEngineStale(t *testing.T) {
+	at := fixtureAt()
+	now := at
+	s := New(func() time.Time { return now })
+	s.Resume()
+	if !s.Accept([]byte(fixtureEngineA)) {
+		t.Fatal("engine-a was dropped")
+	}
+	stale := func() bool {
+		t.Helper()
+		eng, ok := s.Lookup("engine-a")
+		if !ok {
+			t.Fatal("engine-a was forgotten")
+		}
+		return eng.Stale
+	}
+	now = at.Add(10 * time.Second)
+	s.Pause()
+	now = at.Add(3 * time.Hour)
+	s.Pause()
+	if stale() {
+		t.Fatal("stale during the pause")
+	}
+	s.Resume()
+	now = now.Add(19 * time.Second)
+	if stale() {
+		t.Fatal("the pause counted toward the age")
+	}
+	now = now.Add(time.Second)
+	if !stale() {
+		t.Fatal("a silent engine stayed live after the pause")
+	}
+	// A snapshot ends a pause by itself, and the history before the gap is dropped.
+	s.Pause()
+	now = now.Add(time.Minute)
+	if !s.Accept([]byte(fixtureEngineA)) {
+		t.Fatal("engine-a was dropped")
+	}
+	now = now.Add(30 * time.Second)
+	if eng, _ := s.Lookup("engine-a"); !eng.Stale || len(eng.Samples) != 1 {
+		t.Fatalf("stale %t samples %d", eng.Stale, len(eng.Samples))
+	}
+	var none *Store
+	none.Pause()
+	none.Resume()
+}
+
+func TestEngineIsStaleAt30SecondsAndForgottenAfterAnHour(t *testing.T) {
 	at := fixtureAt()
 	now := at
 	s := New(func() time.Time { return now })
 	if !s.Accept([]byte(fixtureEngineA)) {
 		t.Fatal("engine-a was dropped")
 	}
-
-	now = at.Add(29 * time.Second)
-	if len(s.Engines()) != 1 || len(s.Models()) != 1 || len(s.Nodes()) != 1 {
-		t.Fatal("age 29 seconds left the live view")
-	}
-	if _, status := s.Lookup("engine-a"); status != StatusLive {
-		t.Fatalf("age 29 status %d", status)
-	}
-
-	now = at.Add(30 * time.Second)
-	if len(s.Engines()) != 0 || len(s.Models()) != 0 || len(s.Nodes()) != 0 {
-		t.Fatal("age 30 seconds stayed on the live view")
-	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusStale || eng.ServerID != "" || len(eng.Samples) != 0 {
-		t.Fatalf("stale status %d id %q samples %d", status, eng.ServerID, len(eng.Samples))
-	}
-	if _, missing := s.Lookup("engine-missing"); missing != StatusUnknown {
-		t.Fatalf("missing status %d", missing)
-	}
-
-	now = at.Add(31 * time.Second)
-	if !s.Accept([]byte(fixtureEngineA)) {
-		t.Fatal("later snapshot was dropped")
-	}
-	eng, status = s.Lookup("engine-a")
-	if status != StatusLive || len(eng.Samples) != 1 {
-		t.Fatalf("restored status %d samples %d", status, len(eng.Samples))
-	}
-	if !eng.Samples[0].At.Equal(at.Add(31 * time.Second)) {
-		t.Fatal("restored receipt")
-	}
-	rows := s.Models()
-	if len(rows) != 1 || rows[0].Name != "wafer-defect" {
-		t.Fatal("restored model row")
-	}
-	if len(s.Engines()) != 1 || len(s.Nodes()) != 1 {
-		t.Fatal("restored lists")
+	for _, tc := range []struct {
+		age   time.Duration
+		kept  bool
+		stale bool
+	}{
+		{29 * time.Second, true, false},
+		{30 * time.Second, true, true},
+		{time.Hour - time.Second, true, true},
+		{time.Hour, false, false},
+	} {
+		now = at.Add(tc.age)
+		eng, ok := s.Lookup("engine-a")
+		if ok != tc.kept || eng.Stale != tc.stale || len(s.Engines()) != map[bool]int{true: 1}[tc.kept] {
+			t.Fatalf("age %s: kept %t stale %t engines %d", tc.age, ok, eng.Stale, len(s.Engines()))
+		}
+		if ok && (!eng.LastAt.Equal(at) || len(eng.Samples) != 1 || eng.Models[0].Name != "wafer-defect") {
+			t.Fatalf("age %s: the last snapshot was lost", tc.age)
+		}
 	}
 }
 
-func TestZeroSuccessDoesNotDivide(t *testing.T) {
+func TestGapDropsTheOlderSnapshots(t *testing.T) {
 	at := fixtureAt()
-	s := New(func() time.Time { return at })
-	quietA := strings.Replace(fixtureEngineA, `"inference_request_success": 2`, `"inference_request_success": 0`, 1)
-	quietB := strings.Replace(fixtureEngineB, `"inference_request_success": 2`, `"inference_request_success": 0`, 1)
-	if !s.Accept([]byte(quietA)) || !s.Accept([]byte(quietB)) {
-		t.Fatal("snapshot was dropped")
+	now := at
+	s := New(func() time.Time { return now })
+	for _, age := range []time.Duration{0, 10 * time.Second, 41 * time.Second} {
+		now = at.Add(age)
+		if !s.Accept([]byte(fixtureEngineA)) {
+			t.Fatal("engine-a was dropped")
+		}
 	}
-	rows := s.Models()
-	if len(rows) != 1 || rows[0].Name != "wafer-defect" {
-		t.Fatalf("rows %d", len(rows))
+	eng, ok := s.Lookup("engine-a")
+	if !ok || eng.Stale || len(eng.Samples) != 1 || !eng.LastAt.Equal(now) {
+		t.Fatalf("stale %t samples %d", eng.Stale, len(eng.Samples))
 	}
-	if rows[0].Latency.Known || rows[0].Latency.Numerator != 0 || rows[0].Latency.Divisor != 0 || rows[0].Latency.Whole() != 0 {
-		t.Fatalf("latency %+v", rows[0].Latency)
-	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusLive || len(eng.Samples) != 1 || eng.Samples[0].Latency.Known || eng.Samples[0].Latency.Whole() != 0 {
-		t.Fatalf("sample latency %+v", eng.Samples[0].Latency)
-	}
+}
 
-	quiet := New(func() time.Time { return at })
-	if !quiet.Accept([]byte(counterSnapshot("engine-z", "wafer-defect", "1", 4, 0))) {
-		t.Fatal("zero duration was dropped")
+func TestRestartedEngineReplacesItsOldID(t *testing.T) {
+	at := fixtureAt()
+	now := at
+	s := New(func() time.Time { return now })
+	restarted := strings.Replace(fixtureEngineA, `"server_id": "engine-a"`, `"server_id": "engine-a2"`, 1)
+	otherNode := strings.Replace(fixtureEngineA, `"server_id": "engine-a"`, `"server_id": "engine-a3"`, 1)
+	otherNode = strings.Replace(otherNode, `"node_uid": "node-1"`, `"node_uid": "node-3"`, 1)
+	accept := func(bodies ...string) {
+		t.Helper()
+		for _, body := range bodies {
+			if !s.Accept([]byte(body)) {
+				t.Fatal("snapshot was dropped")
+			}
+		}
 	}
-	rows = quiet.Models()
-	if len(rows) != 1 || !rows[0].Latency.Known || rows[0].Latency.Numerator != 0 || rows[0].Latency.Divisor != 4 || rows[0].Latency.Whole() != 0 {
-		t.Fatalf("known zero latency %+v", rows)
+	accept(fixtureEngineA, otherNode)
+	now = at.Add(20 * time.Second)
+	accept(restarted)
+	if len(s.Engines()) != 3 {
+		t.Fatal("a live engine was replaced")
+	}
+	now = at.Add(35 * time.Second)
+	if _, ok := s.Lookup("engine-a"); ok {
+		t.Fatal("the old id stayed")
+	}
+	if _, ok := s.Lookup("engine-a2"); !ok {
+		t.Fatal("the new id was lost")
+	}
+	if other, ok := s.Lookup("engine-a3"); !ok || !other.Stale {
+		t.Fatal("the same microservice on another node was replaced")
+	}
+}
+
+func TestUnnamedEnginesDoNotReplaceEachOther(t *testing.T) {
+	at := fixtureAt()
+	now := at
+	s := New(func() time.Time { return now })
+	if !s.Accept([]byte(counterSnapshot("engine-a", "wafer-defect", "1", 1, 10))) {
+		t.Fatal("engine-a was dropped")
+	}
+	now = at.Add(40 * time.Second)
+	if !s.Accept([]byte(counterSnapshot("engine-b", "wafer-defect", "1", 1, 10))) {
+		t.Fatal("engine-b was dropped")
+	}
+	engines := s.Engines()
+	if len(engines) != 2 || !engines[0].Stale || engines[1].Stale {
+		t.Fatalf("engines %d", len(engines))
 	}
 }
 
@@ -399,8 +423,8 @@ func TestZeroExecDoesNotDivide(t *testing.T) {
 	if !s.Accept([]byte(body)) {
 		t.Fatal("snapshot was dropped")
 	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusLive || len(eng.Models) != 1 {
+	eng, ok := s.Lookup("engine-a")
+	if !ok || len(eng.Models) != 1 {
 		t.Fatal("engine missing")
 	}
 	batch := eng.Models[0].BatchSize()
@@ -425,12 +449,8 @@ func TestImageFieldIsIgnored(t *testing.T) {
 	if !s.Accept([]byte(fixtureEngineB)) {
 		t.Fatal("engine-b was dropped")
 	}
-	rows := s.Models()
-	if len(rows) != 1 || rows[0].Name != "wafer-defect" || rows[0].Latency.Whole() != 100 {
-		t.Fatalf("latency %+v", rows)
-	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusLive || eng.MicroserviceName != "wafer-engine" || eng.Models[0].Name != "wafer-defect" {
+	eng, ok := s.Lookup("engine-a")
+	if !ok || eng.MicroserviceName != "wafer-engine" || eng.Models[0].Name != "wafer-defect" {
 		t.Fatalf("engine-a %+v", eng.ServerID)
 	}
 	if eng.ORTVersion != "" || len(eng.ExecutionProviders) != 0 {
@@ -445,31 +465,56 @@ func TestRuntimeFields(t *testing.T) {
 	if !s.Accept([]byte(body)) {
 		t.Fatal("snapshot was dropped")
 	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusLive || eng.ORTVersion != "1.31.0" || len(eng.ExecutionProviders) != 2 || eng.ExecutionProviders[0] != "TensorrtExecutionProvider" || eng.ExecutionProviders[1] != "CUDAExecutionProvider" {
+	eng, ok := s.Lookup("engine-a")
+	if !ok || eng.ORTVersion != "1.31.0" || len(eng.ExecutionProviders) != 2 || eng.ExecutionProviders[0] != "TensorrtExecutionProvider" || eng.ExecutionProviders[1] != "CUDAExecutionProvider" {
 		t.Fatalf("runtime %+v %q", eng.ExecutionProviders, eng.ORTVersion)
 	}
 }
 
-func TestLatencyIsTheRatioOfSums(t *testing.T) {
-	at := fixtureAt()
-	s := New(func() time.Time { return at })
-	if !s.Accept([]byte(counterSnapshot("engine-a", "wafer-defect", "1", 1, 10))) {
-		t.Fatal("engine-a was dropped")
+func TestSpreadAndLimitFields(t *testing.T) {
+	with := func(bounds, buckets, more string) []byte {
+		body := strings.Replace(fixtureEngineA, `"live": true,`, `"live": true, "inference_request_seconds_le": `+bounds+`,`+more, 1)
+		return []byte(strings.Replace(body, `"inference_model_ready": 1`, `"inference_model_ready": 1, "inference_model_load_seconds": 1.5, "inference_request_seconds_bucket": `+buckets, 1))
 	}
-	if !s.Accept([]byte(counterSnapshot("engine-b", "wafer-defect", "1", 3, 300))) {
-		t.Fatal("engine-b was dropped")
+	s := New(fixtureAt)
+	if !s.Accept(with(`[0.0005, 1]`, `[1, 1, 2]`, `"inference_queue_capacity": 8, "inference_inflight_bytes": 5, "inference_inflight_bytes_limit": 10,`)) {
+		t.Fatal("snapshot was dropped")
 	}
-	rows := s.Models()
-	if len(rows) != 1 {
-		t.Fatalf("rows %d", len(rows))
+	eng, _ := s.Lookup("engine-a")
+	model := eng.Models[0]
+	if eng.QueueCapacity != 8 || eng.Bytes != 5 || eng.BytesLimit != 10 || model.LoadTime != 1500*time.Millisecond {
+		t.Fatalf("limits %+v", eng)
 	}
-	if !rows[0].Latency.Known || rows[0].Latency.Numerator != 310 || rows[0].Latency.Divisor != 4 || rows[0].Latency.Whole() != 77 {
-		t.Fatalf("latency %+v", rows[0].Latency)
+	if !slices.Equal(eng.Samples[0].Bounds, []float64{0.0005, 1}) || !slices.Equal(model.Buckets, []uint64{1, 1, 2}) {
+		t.Fatalf("spread %v %v", eng.Samples[0].Bounds, model.Buckets)
+	}
+	rising := make([]string, boundLimit+1)
+	for i := range rising {
+		rising[i] = strconv.Itoa(i + 1)
+	}
+	for name, body := range map[string][]byte{
+		"bounds fall":         with(`[1, 0.5]`, `[1, 1, 2]`, ""),
+		"bound is zero":       with(`[0, 1]`, `[1, 1, 2]`, ""),
+		"bound is too large":  with(`[1, 1e999]`, `[1, 1, 2]`, ""),
+		"bounds are text":     with(`"1"`, `[1, 1, 2]`, ""),
+		"too many bounds":     with(`[`+strings.Join(rising, ",")+`]`, `[0`+strings.Repeat(",0", len(rising))+`]`, ""),
+		"counts fall":         with(`[0.5, 1]`, `[2, 1, 2]`, ""),
+		"a count is missing":  with(`[0.5, 1]`, `[1, 2]`, ""),
+		"count is a fraction": with(`[0.5, 1]`, `[1, 1.5, 2]`, ""),
+		"counts, no bounds":   with(`[]`, `[1]`, ""),
+		"capacity is text":    with(`[0.5, 1]`, `[1, 1, 2]`, `"inference_queue_capacity": "8",`),
+		"bytes are negative":  with(`[0.5, 1]`, `[1, 1, 2]`, `"inference_inflight_bytes": -1,`),
+		"limit is null":       with(`[0.5, 1]`, `[1, 1, 2]`, `"inference_inflight_bytes_limit": null,`),
+		"load is negative":    bytes.Replace(with(`[0.5, 1]`, `[1, 1, 2]`, ""), []byte("1.5"), []byte("-1"), 1),
+		"load is too long":    bytes.Replace(with(`[0.5, 1]`, `[1, 1, 2]`, ""), []byte("1.5"), []byte("1e300"), 1),
+	} {
+		if New(fixtureAt).Accept(body) {
+			t.Errorf("%s: the snapshot was kept", name)
+		}
 	}
 }
 
-func TestVersionsOfOneNameShareTheRow(t *testing.T) {
+func TestVersionsAreOrderedAsNumbers(t *testing.T) {
 	at := fixtureAt()
 	s := New(func() time.Time { return at })
 	const body = `{
@@ -514,8 +559,8 @@ func TestVersionsOfOneNameShareTheRow(t *testing.T) {
 	if !s.Accept([]byte(body)) {
 		t.Fatal("snapshot was dropped")
 	}
-	eng, status := s.Lookup("engine-a")
-	if status != StatusLive || len(eng.Models) != 2 {
+	eng, ok := s.Lookup("engine-a")
+	if !ok || len(eng.Models) != 2 {
 		t.Fatalf("models %d", len(eng.Models))
 	}
 	if eng.Models[0].Version != "9" || eng.Models[1].Version != "10" {
@@ -524,82 +569,22 @@ func TestVersionsOfOneNameShareTheRow(t *testing.T) {
 	if eng.Models[0].State != StateUnavailable || eng.Models[1].State != StateLoading {
 		t.Fatalf("states %s %s", eng.Models[0].State, eng.Models[1].State)
 	}
-	rows := s.Models()
-	if len(rows) != 1 || len(rows[0].ServerIDs) != 1 || rows[0].ServerIDs[0] != "engine-a" {
-		t.Fatalf("row %+v", rows)
-	}
-	if !rows[0].Latency.Known || rows[0].Latency.Numerator != 310 || rows[0].Latency.Whole() != 77 {
-		t.Fatalf("latency %+v", rows[0].Latency)
-	}
-	if !eng.Samples[0].Latency.Known || eng.Samples[0].Latency.Whole() != 77 {
-		t.Fatalf("sample latency %+v", eng.Samples[0].Latency)
-	}
-}
-
-func TestNodesPutAnUnsetNodeLast(t *testing.T) {
-	at := fixtureAt()
-	s := New(func() time.Time { return at })
-	if !s.Accept([]byte(fixtureEngineA)) || !s.Accept([]byte(fixtureEngineB)) {
-		t.Fatal("fixture was dropped")
-	}
-	const absent = `{
-	  "schema": 1,
-	  "server_id": "engine-c",
-	  "live": true,
-	  "ready": false,
-	  "nats_connected": false,
-	  "models": []
-	}`
-	const empty = `{
-	  "schema": 1,
-	  "server_id": "engine-d",
-	  "live": false,
-	  "ready": false,
-	  "nats_connected": false,
-	  "node_uid": "",
-	  "microservice_name": "",
-	  "application_name": "",
-	  "models": []
-	}`
-	if !s.Accept([]byte(absent)) || !s.Accept([]byte(empty)) {
-		t.Fatal("unset node was dropped")
-	}
-	nodes := s.Nodes()
-	if len(nodes) != 3 {
-		t.Fatalf("nodes %v", nodeIDs(nodes))
-	}
-	if nodes[0].NodeUID != "node-1" || nodes[1].NodeUID != "node-2" || nodes[2].NodeUID != "" {
-		t.Fatalf("order %v", nodeIDs(nodes))
-	}
-	last := nodes[2].Engines
-	if len(last) != 2 || last[0].ServerID != "engine-c" || last[1].ServerID != "engine-d" {
-		t.Fatalf("unset engines %d", len(last))
-	}
-	if last[0].NodeUID != "" || last[1].MicroserviceName != "" || last[1].ApplicationName != "" {
-		t.Fatal("empty platform names were kept")
-	}
-	if last[0].Ready || last[0].NATSConnected || last[1].Live {
-		t.Fatal("flags")
-	}
-	if len(s.Models()) != 1 {
-		t.Fatal("an engine with no models invented a row")
-	}
 }
 
 func TestEmptyStore(t *testing.T) {
 	s := New(func() time.Time { return fixtureAt() })
-	if len(s.Engines()) != 0 || len(s.Models()) != 0 || len(s.Nodes()) != 0 {
+	if len(s.Engines()) != 0 {
 		t.Fatal("new store was not empty")
 	}
-	if _, status := s.Lookup("engine-a"); status != StatusUnknown {
-		t.Fatalf("status %d", status)
+	if _, ok := s.Lookup("engine-a"); ok {
+		t.Fatal("an unknown engine was found")
 	}
 	var empty *Store
-	if empty.Accept([]byte(fixtureEngineA)) || len(empty.Engines()) != 0 || len(empty.Models()) != 0 || len(empty.Nodes()) != 0 {
+	if empty.Accept([]byte(fixtureEngineA)) || len(empty.Engines()) != 0 {
 		t.Fatal("nil store kept a snapshot")
 	}
-	if _, status := empty.Lookup("engine-a"); status != StatusUnknown {
-		t.Fatalf("nil status %d", status)
+	if _, ok := empty.Lookup("engine-a"); ok {
+		t.Fatal("an unknown engine was found")
 	}
 }
 
@@ -628,8 +613,6 @@ func TestAcceptRacesWithReads(t *testing.T) {
 					dropped.Add(1)
 				}
 				_ = s.Engines()
-				_ = s.Models()
-				_ = s.Nodes()
 				_, _ = s.Lookup("engine-a")
 			}
 		}()
@@ -668,10 +651,19 @@ func droppedBodies() []struct {
 		{name: "missing live", body: []byte(strings.Replace(fixtureEngineA, "  \"live\": true,\n", "", 1))},
 		{name: "provider string", body: []byte(strings.Replace(fixtureEngineA, `"nats_connected": true,`, `"nats_connected": true, "execution_providers": "CPUExecutionProvider",`, 1))},
 		{name: "version number", body: []byte(strings.Replace(fixtureEngineA, `"nats_connected": true,`, `"nats_connected": true, "ort_version": 1,`, 1))},
+		{name: "same model twice", body: []byte(strings.Replace(counterSnapshot("engine-a", "m", "1", 1, 1), `"models": [`, `"models": [`+modelOf(counterSnapshot("engine-a", "m", "1", 1, 1))+",", 1))},
+		{name: "too many models", body: []byte(strings.Replace(fixtureEngineA, `"models": [`, `"models": [`+strings.Repeat("0,", modelLimit), 1))},
 		{name: "not an object", body: []byte(`[]`)},
 		{name: "not utf-8", body: []byte("{\"schema\":1,\"server_id\":\"a\xffb\",\"live\":true,\"ready\":true,\"nats_connected\":true,\"models\":[]}")},
 		{name: "trailing value", body: append([]byte(fixtureEngineA), []byte(`{"schema":1}`)...)},
 	}
+}
+
+// modelOf returns the only model of a counterSnapshot.
+func modelOf(body string) string {
+	_, model, _ := strings.Cut(body, `"models": [`)
+	model, _, _ = strings.Cut(model, "}]")
+	return model + "}"
 }
 
 func withPending(n int) []byte {
@@ -703,12 +695,4 @@ func counterSnapshot(serverID, model, version string, success, duration int) str
 	    "inference_model_ready": 1
 	  }]
 	}`
-}
-
-func nodeIDs(nodes []Node) []string {
-	ids := make([]string, len(nodes))
-	for i, node := range nodes {
-		ids[i] = node.NodeUID
-	}
-	return ids
 }

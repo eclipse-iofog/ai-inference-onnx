@@ -39,6 +39,7 @@ func TestReload(t *testing.T) {
 	t.Run("data", testReloadData)
 	t.Run("knowledge", testReloadKnowledge)
 	t.Run("add remove", testReloadAddRemove)
+	t.Run("replace", testReplace)
 }
 
 func testUnchangedScan(t *testing.T) {
@@ -515,6 +516,7 @@ func testConfig(models, knowledge string) Config {
 		KnowledgeRoot: knowledge,
 		IntraOp:       1,
 		InterOp:       1,
+		CloseFirst:    true,
 		Providers:     []ort.Provider{{Name: ort.CPUExecutionProvider}},
 	}
 }
@@ -592,10 +594,13 @@ func startHeld(t *testing.T, repo *Repository, name string, ones, twos []byte) (
 	var entered sync.Once
 	var released sync.Once
 	beforeRuntime = func([]tensorMemory) {
-		entered.Do(func() {
+		// Only the first run is held. A later one must not wait inside the Once.
+		first := false
+		entered.Do(func() { first = true })
+		if first {
 			close(started)
 			<-letGo
-		})
+		}
 	}
 	out := make(chan result, 1)
 	go func() {

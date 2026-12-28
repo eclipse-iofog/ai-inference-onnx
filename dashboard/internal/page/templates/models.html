@@ -1,0 +1,13 @@
+{{define "models"}}{{template "top" .}}<div class="stack" id="live-head" data-live>
+<header class="page-head"><div><h1>Models</h1><p class="muted">{{.Summary}}</p></div>{{template "fresh" .}}</header>
+{{template "notice" .}}</div>
+{{template "toolbar" .}}<div class="stack" id="live-main" data-live>
+{{if .Empty}}{{template "no-engines"}}{{else}}<div class="table-wrap" tabindex="0" role="region" aria-label="Models"><table>
+<thead><tr><th scope="col">Model</th><th scope="col">State</th><th scope="col">Engines</th><th scope="col" class="num">Requests/s</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Waiting now</th><th scope="col">Time per request</th></tr></thead>
+<tbody>
+{{range .Models}}<tr class="model"><th scope="row"><span class="name">{{.Name}}</span> <span class="version">{{.Version}}</span>{{if .Reason}}<div class="sub">{{.Reason}}</div>{{end}}</th><td><span class="badge {{.Badge.Class}}">{{.Badge.Label}}</span></td><td>{{range .Engines}}<div><a href="{{.Href}}">{{.Name}}</a>{{if .Node}} <span class="muted">on {{.Node}}</span>{{end}}</div>{{end}}{{if .More}}<div class="muted">and {{.More}} more</div>{{end}}</td><td class="num">{{.Rate}}</td><td class="num{{if .Failed.Class}} {{.Failed.Class}}{{end}}">{{.Failed.Text}}</td><td class="num{{if .Waiting.Class}} {{.Waiting.Class}}{{end}}">{{.Waiting.Text}}</td><td>{{template "time" .Time}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No model matches.</td></tr>
+{{end}}</tbody>
+</table></div>
+{{template "time-legend"}}{{end}}</div>
+{{template "bottom" .}}{{end}}

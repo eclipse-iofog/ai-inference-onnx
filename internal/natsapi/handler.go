@@ -36,6 +36,9 @@ type Config struct {
 	Ready func() bool
 	// MaxPayloadBytes is the largest infer body that is decoded. A larger body is rejected and is not submitted.
 	MaxPayloadBytes int
+	// Budget counts the bytes of every request that is being served. A request that does not fit is 503.
+	// Nil has no limit.
+	Budget *batch.Budget
 	// Buffers holds the body of a rendezvous upload while its slices arrive.
 	// Nil allocates each upload body on its own.
 	Buffers batch.Pool

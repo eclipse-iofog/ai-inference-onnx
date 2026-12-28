@@ -143,12 +143,30 @@ func TestEncodeRejectsBadOutputs(t *testing.T) {
 		{"bool byte", Tensor{Name: "y", Datatype: TypeBool, Shape: []int64{1}, Data: []byte{9}}},
 		{"bytes overrun", Tensor{Name: "y", Datatype: TypeBytes, Shape: []int64{1}, Data: []byte{9, 0, 0, 0, 'a'}}},
 		{"unknown datatype", Tensor{Name: "y", Datatype: "FP8", Shape: []int64{1}, Data: []byte{1}}},
-		{"not a JSON number", Tensor{Name: "y", Datatype: TypeFP32, Shape: []int64{1}, Data: fp32Bytes(float32(math.NaN()))}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := EncodeHTTP(Response{Outputs: []ResponseOutput{{Tensor: c.out}}}); err == nil {
 				t.Fatal("bad output was encoded")
+			}
+		})
+	}
+}
+
+func TestEncodeValueThatJSONCannotCarry(t *testing.T) {
+	outputs := map[string]Tensor{
+		"FP32 NaN":      {Name: "y", Datatype: TypeFP32, Shape: []int64{2}, Data: fp32Bytes(1, float32(math.NaN()))},
+		"FP32 infinity": {Name: "y", Datatype: TypeFP32, Shape: []int64{1}, Data: fp32Bytes(float32(math.Inf(-1)))},
+		"FP64 NaN":      {Name: "y", Datatype: TypeFP64, Shape: []int64{1}, Data: binary.LittleEndian.AppendUint64(nil, math.Float64bits(math.NaN()))},
+		"FP64 infinity": {Name: "y", Datatype: TypeFP64, Shape: []int64{1}, Data: binary.LittleEndian.AppendUint64(nil, math.Float64bits(math.Inf(1)))},
+	}
+	for name, out := range outputs {
+		t.Run(name, func(t *testing.T) {
+			_, err := EncodeHTTP(Response{Outputs: []ResponseOutput{{Tensor: out}}})
+			wantInvalid(t, err, `output "y" has a NaN or an infinity, which JSON cannot carry; ask for binary output`)
+			enc, err := EncodeHTTP(Response{Outputs: []ResponseOutput{{Tensor: out, Binary: true}}})
+			if err != nil || !bytes.HasSuffix(enc.Body, out.Data) {
+				t.Fatalf("binary output: %v", err)
 			}
 		})
 	}

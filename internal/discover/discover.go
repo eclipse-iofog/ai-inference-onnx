@@ -35,6 +35,9 @@ type Model struct {
 	Available bool
 	// Reason explains why the directory is unavailable. It is empty when Available is true.
 	Reason string
+	// Withdrawn is true when the directory has no model file, or the version policy selects none.
+	// That is a decision to stop serving the model and not a broken file.
+	Withdrawn bool
 	// Versions are the ONNX files the version policy kept, highest version first.
 	Versions []Version
 	// MaxBatchSize is the batch cap from the model file, including 0.
@@ -43,6 +46,10 @@ type Model struct {
 	// MaxQueueDelayMicroseconds is the queue delay from the model file, including 0.
 	// It is nil when the file omits it.
 	MaxQueueDelayMicroseconds *uint64
+	// ParallelRuns is how many runs of one version may be active at a time. It is nil when the model file omits it.
+	ParallelRuns *int
+	// IntraOpThreads is the intra-op thread count, including 0. It is nil when the model file omits it.
+	IntraOpThreads *int
 }
 
 // Version is one selected ONNX file.
@@ -119,6 +126,11 @@ func Resolve(root string) ([]Model, error) {
 	return models, nil
 }
 
+// ResolveModel resolves the directory of one model again. name comes from Resolve.
+func ResolveModel(root, name string) Model {
+	return resolveChild(filepath.Clean(root), name)
+}
+
 func resolveChild(root, name string) Model {
 	model := Model{Name: name}
 	if strings.ContainsAny(name, "*>") {
@@ -134,17 +146,21 @@ func resolveChild(root, name string) Model {
 	versions, reason := collectVersions(dir, parsed.DefaultModelFilename)
 	if reason != "" {
 		model.Reason = reason
+		model.Withdrawn = reason == reasonNoONNX
 		return model
 	}
 	selected, reason := applyPolicy(versions, parsed.VersionPolicy)
 	if reason != "" {
 		model.Reason = reason
+		model.Withdrawn = reason == reasonNoneSelected
 		return model
 	}
 	model.Available = true
 	model.Versions = selected
 	model.MaxBatchSize = parsed.MaxBatchSize
 	model.MaxQueueDelayMicroseconds = parsed.MaxQueueDelayMicroseconds
+	model.ParallelRuns = parsed.ParallelRuns
+	model.IntraOpThreads = parsed.IntraOpThreads
 	return model
 }
 

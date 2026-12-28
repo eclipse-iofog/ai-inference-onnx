@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/eclipse-iofog/ai-inference-onnx/internal/batch"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/buildinfo"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/config"
 	"github.com/eclipse-iofog/ai-inference-onnx/internal/natsapi"
@@ -13,7 +14,7 @@ import (
 // Otherwise it returns nil and nothing dials.
 // The dial runs in the background. A server that cannot be reached is retried and does not stop the process.
 // Canceling ctx cancels requests that are queued or running.
-func startNATS(ctx context.Context, cfg config.Config, models *modelRuntime, logger *slog.Logger) *natsapi.Listener {
+func startNATS(ctx context.Context, cfg config.Config, models *modelRuntime, budget *batch.Budget, logger *slog.Logger) *natsapi.Listener {
 	if !cfg.NATSEnabled() {
 		return nil
 	}
@@ -22,6 +23,7 @@ func startNATS(ctx context.Context, cfg config.Config, models *modelRuntime, log
 		Runner:             models,
 		Ready:              models.ready,
 		MaxPayloadBytes:    cfg.MaxPayloadBytes,
+		Budget:             budget,
 		Buffers:            models.buffers(),
 		Name:               cfg.ServerID,
 		Version:            buildinfo.Version,

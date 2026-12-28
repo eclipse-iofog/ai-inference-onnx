@@ -152,6 +152,235 @@ func TestRuntimeReadyBesideUnavailable(t *testing.T) {
 	stopProcess(t, proc)
 }
 
+// The runtime waits for the content of a named pipe, so this model loads for as long as the test wants.
+func TestRuntimeServesWhileLoading(t *testing.T) {
+	t.Parallel()
+	requireRuntime(t)
+
+	makePipe := func(t *testing.T, models, name string) string {
+		t.Helper()
+		pipe := filepath.Join(models, name, "model.onnx")
+		if err := os.MkdirAll(filepath.Dir(pipe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return pipe
+	}
+	start := func(t *testing.T, models string) (listenPorts, *running) {
+		t.Helper()
+		ports := pickPorts(t)
+		proc := startCgoProcess(t, runtimeEnv(t, ports, map[string]string{
+			"AUTH_MODE":   "disabled",
+			"MODELS_PATH": models,
+		}))
+		t.Cleanup(proc.kill)
+		return ports, proc
+	}
+	requireLoading := func(t *testing.T, ports listenPorts, name string) {
+		t.Helper()
+		status, _, body := postInfer(t, ports.http, "/v2/models/"+name+"/infer", []byte(addJSON("x")), nil)
+		if status != http.StatusServiceUnavailable || !strings.Contains(string(body), "model is loading") {
+			t.Fatalf("%s while loading: %d %s", name, status, body)
+		}
+	}
+	stopSoon := func(t *testing.T, proc *running) {
+		t.Helper()
+		began := time.Now()
+		stopProcess(t, proc)
+		if took := time.Since(began); took > 8*time.Second {
+			t.Fatalf("stop took %s", took)
+		}
+	}
+
+	t.Run("then ready", func(t *testing.T) {
+		t.Parallel()
+		models := filepath.Join(t.TempDir(), "models")
+		copyAddModel(t, models)
+		// "aaa" sorts first, so "add" waits for it.
+		pipe := makePipe(t, models, "aaa")
+		ports, proc := start(t, models)
+		assertLiveNotReady(t, ports)
+		requireLoading(t, ports, "aaa")
+		requireLoading(t, ports, "add")
+		assertMetricsOpen(t, ports.metrics)
+		writer, err := os.OpenFile(pipe, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, ports.http, "/v2/health/ready", http.StatusOK, 20*time.Second)
+		assertAddInfer(t, ports.http)
+		status, _, body := postInfer(t, ports.http, "/v2/models/aaa/infer", []byte(addJSON("x")), nil)
+		if status != http.StatusServiceUnavailable || strings.Contains(string(body), filepath.Dir(pipe)) || strings.Contains(string(body), "model is loading") {
+			t.Fatalf("unavailable model: %d %s", status, body)
+		}
+		stopProcess(t, proc)
+		if !strings.Contains(proc.stdout.String(), pipe) {
+			t.Fatalf("the log does not name the file\n%s", proc.stdout.String())
+		}
+	})
+
+	t.Run("one serves, then stop", func(t *testing.T) {
+		t.Parallel()
+		models := filepath.Join(t.TempDir(), "models")
+		copyAddModel(t, models)
+		makePipe(t, models, "zzz")
+		ports, proc := start(t, models)
+		waitStatus(t, ports.http, "/v2/health/ready", http.StatusOK, 20*time.Second)
+		assertAddInfer(t, ports.http)
+		requireLoading(t, ports, "zzz")
+		stopSoon(t, proc)
+	})
+
+	t.Run("stop during a reload", func(t *testing.T) {
+		t.Parallel()
+		models := filepath.Join(t.TempDir(), "models")
+		copyAddModel(t, models)
+		ports, proc := start(t, models)
+		waitStatus(t, ports.http, "/v2/health/ready", http.StatusOK, 20*time.Second)
+		makePipe(t, models, "zzz")
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			status, _, _ := postInfer(t, ports.http, "/v2/models/zzz/infer", []byte(addJSON("x")), nil)
+			if status == http.StatusServiceUnavailable {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the new model was not found\n%s", proc.output())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		stopSoon(t, proc)
+	})
+
+	t.Run("change during the load", func(t *testing.T) {
+		t.Parallel()
+		models := filepath.Join(t.TempDir(), "models")
+		copyAddModel(t, models)
+		pipe := makePipe(t, models, "zzz")
+		ports, proc := start(t, models)
+		waitStatus(t, ports.http, "/v2/health/ready", http.StatusOK, 20*time.Second)
+		requireLoading(t, ports, "zzz")
+		if err := os.RemoveAll(filepath.Join(models, "add")); err != nil {
+			t.Fatal(err)
+		}
+		writer, err := os.OpenFile(pipe, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Well before the 30 second comparison.
+		waitStatus(t, ports.http, "/v2/health/ready", http.StatusBadRequest, 10*time.Second)
+		stopProcess(t, proc)
+	})
+}
+
+func TestRuntimeReplacesUnderLoad(t *testing.T) {
+	t.Parallel()
+	requireRuntime(t)
+
+	ports := pickPorts(t)
+	models := filepath.Join(t.TempDir(), "models")
+	copyAddModel(t, models)
+	file := filepath.Join(models, "add", "model.onnx")
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := startCgoProcess(t, runtimeEnv(t, ports, map[string]string{
+		"AUTH_MODE":   "disabled",
+		"MODELS_PATH": models,
+	}))
+	t.Cleanup(proc.kill)
+	waitStatus(t, ports.http, "/v2/health/ready", http.StatusOK, 20*time.Second)
+
+	client := &http.Client{Transport: &http.Transport{}}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				resp, err := client.Post("http://"+hostPort(ports.http)+"/v2/models/add/infer", "application/json", strings.NewReader(addJSON("x")))
+				if err != nil {
+					t.Errorf("call during a replacement: %v", err)
+					return
+				}
+				body, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Errorf("call during a replacement: %d %s", resp.StatusCode, body)
+					return
+				}
+			}
+		}()
+	}
+	index := func() string {
+		t.Helper()
+		resp, err := client.Post("http://"+hostPort(ports.http)+"/v2/repository/index", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	replace := func(content []byte, want string) {
+		t.Helper()
+		next := filepath.Join(models, "next")
+		if err := os.WriteFile(next, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, file); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for !strings.Contains(index(), want) {
+			if time.Now().After(deadline) {
+				t.Fatalf("index %s, want %s", index(), want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	// The old model serves with the reason for the broken file. A good file clears it.
+	for range 5 {
+		replace([]byte("not an onnx model"), `"state":"READY","reason":"create session`)
+		replace(good, `"state":"READY","reason":""`)
+	}
+	close(stop)
+	wg.Wait()
+
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		status, scrape := get(t, ports.metrics, "/metrics")
+		if status == http.StatusOK && strings.Contains(string(scrape), `inference_model_reload_failure{model="add"} 5`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("metrics %d\n%s", status, scrape)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// An unused connection of the client would hold up the stop.
+	client.CloseIdleConnections()
+	stopProcess(t, proc)
+}
+
 func TestRuntimeMissingLibraryStaysUp(t *testing.T) {
 	t.Parallel()
 	requireRuntime(t)
@@ -169,7 +398,7 @@ func TestRuntimeMissingLibraryStaysUp(t *testing.T) {
 	}
 	var runtimeLogged bool
 	for _, line := range decodeLog(t, proc.stdout.String()) {
-		if strings.EqualFold(line.Level, "error") && strings.Contains(line.Msg, "runtime:") {
+		if strings.EqualFold(line.Level, "error") && line.Msg == "runtime" {
 			runtimeLogged = true
 			break
 		}

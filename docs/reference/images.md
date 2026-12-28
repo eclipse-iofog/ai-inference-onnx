@@ -24,6 +24,8 @@ A git tag `v0.1.0` publishes `0.1.0-ort1.31.0-<variant>` on that remote's engine
 
 A git tag `dashboard/v0.1.0` publishes `0.1.0` on that remote's dashboard name. The dashboard tag has no ONNX Runtime token. It does not contain `ort1.31.0`.
 
+Each remote builds the dashboard with its own mark and name. A local build shows neither, unless the build argument `BRAND` names a directory under `dashboard/internal/page/assets/brand`.
+
 The runtime image `ai-inference-onnx-runtime` is tagged `1.31.0-<variant>`. It is a build input. Nodes do not pull it. A maintainer publishes it with `make runtime-arch` and `make runtime-index`. Both registries serve that digest. GitHub signs the recorded digest and does not build the image.
 
 ## Variants

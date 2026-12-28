@@ -53,6 +53,10 @@ Inside a version directory, `model.onnx` wins the same way. Call `/v2/models/waf
 
 A sibling `.onnx.data` file is external data and is loaded with the model. Replacing that sibling is a reload, the same as replacing the `.onnx` file. `vocab.json` and `config.json` stay on disk. The engine does not open them to tokenize or to build a request. The caller builds the tensors the signature names.
 
+Every input and output must be a tensor of a type in [Tensors](../reference/tensors.md). `FP16`, `BF16`, and text are among them. A model that returns a sequence or a map stays `UNAVAILABLE`, and the reason names the output. Some export tools add such an output to a classifier. Export the model with plain tensor outputs instead.
+
+A text operator such as `StringNormalizer` needs the system locale that it names, by default `en_US.UTF-8`. When the image does not carry it, the model stays `UNAVAILABLE` and the reason names the locale. Set the `locale` attribute of the operator in the model file. `C` always loads and changes the case of ASCII letters only.
+
 A name that contains `*` or `>` is rejected, because those characters are wildcards on NATS. Names may contain dots. `my.detector` is one model name. The NATS subject uses the token `versions` so that name stays unambiguous. That subject is in [Call infer on NATS](infer-nats.md).
 
 Read `GET /v2/models/<name>` after the file is in place. The inputs and outputs in that document are the only names a request may use.
